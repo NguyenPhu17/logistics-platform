@@ -12,4 +12,16 @@ export type {
   UserRole,
   UsersQueryParams,
 } from './auth';
+export type {
+  BranchItem,
+  CreateBranchPayload,
+  QueryBranchesParams,
+  UpdateBranchPayload,
+} from './branch';
 export type { NavItem } from './navigation';
+export type {
+  CreateProductPayload,
+  ProductItem,
+  QueryProductsParams,
+  UpdateProductPayload,
+} from './product';
