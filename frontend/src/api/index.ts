@@ -2,6 +2,7 @@ export { getApiErrorMessage, getApiErrorStatus } from './apiError';
 export { authApi } from './authApi';
 export { AUTH_UNAUTHORIZED_EVENT, notifyUnauthorized, onUnauthorized } from './authEvents';
 export { branchesApi } from './branchesApi';
+export { deliveryOrdersApi } from './deliveryOrdersApi';
 export { httpClient } from './httpClient';
 export { inventoryApi } from './inventoryApi';
 export { productsApi } from './productsApi';
