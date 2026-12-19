@@ -11,6 +11,7 @@ import { Prisma, StockMovementType, UserRole } from '@prisma/client';
 import { createHash } from 'crypto';
 import { AuthUser } from '../auth';
 import { PrismaService } from '../prisma/prisma.service';
+import { RealtimeService } from '../realtime';
 import { RedisService } from '../redis/redis.service';
 import { AdjustInventoryDto } from './dto/adjust-inventory.dto';
 import { ExportInventoryDto } from './dto/export-inventory.dto';
@@ -127,6 +128,7 @@ export class InventoryService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly redisService: RedisService,
+    private readonly realtimeService: RealtimeService,
     configService: ConfigService,
   ) {
     const configuredTtl = Number(
@@ -499,6 +501,16 @@ export class InventoryService {
     }
 
     await this.invalidateBranchSummaryCache(branchId);
+    this.realtimeService.emitInventoryUpdated({
+      branchId,
+      action: 'IMPORT',
+      reason: result.created ? 'Stock batch imported' : 'Stock batch replenished',
+      productIds: [result.batch.productId],
+      batchIds: [result.batch.id],
+      updatedBy: currentUser.id,
+      updatedAt: new Date().toISOString(),
+      referenceId: result.movement.id,
+    });
     return result;
   }
 
@@ -734,6 +746,18 @@ export class InventoryService {
     });
 
     await this.invalidateBranchSummaryCache(branchId);
+    this.realtimeService.emitInventoryUpdated({
+      branchId: result.branchId,
+      action: 'EXPORT',
+      reason:
+        result.mode === 'FEFO'
+          ? 'Manual FEFO stock export'
+          : 'Manual batch stock export',
+      productIds: [result.productId],
+      batchIds: Array.from(new Set(result.allocations.map((item) => item.batchId))),
+      updatedBy: currentUser.id,
+      updatedAt: new Date().toISOString(),
+    });
     return result;
   }
 
@@ -827,6 +851,16 @@ export class InventoryService {
     });
 
     await this.invalidateBranchSummaryCache(result.batch.branchId);
+    this.realtimeService.emitInventoryUpdated({
+      branchId: result.batch.branchId,
+      action: 'ADJUST',
+      reason: note,
+      productIds: [result.batch.productId],
+      batchIds: [result.batch.id],
+      updatedBy: currentUser.id,
+      updatedAt: new Date().toISOString(),
+      referenceId: result.movement.id,
+    });
     return result;
   }
 

@@ -13,6 +13,7 @@ import { validate } from 'class-validator';
 import { AuthUser, BranchScopeGuard, RolesGuard } from '../auth';
 import { InventoryService } from '../inventory/inventory.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { RealtimeService } from '../realtime';
 import { DeliveryOrdersController } from './delivery-orders.controller';
 import { DeliveryOrdersService } from './delivery-orders.service';
 import { AssignDeliveryOrderDto } from './dto/assign-delivery-order.dto';
@@ -198,6 +199,12 @@ function createMockContext(
 describe('DeliveryOrdersService', () => {
   let service: DeliveryOrdersService;
   let inventoryService: { invalidateBranchSummaryCache: jest.Mock };
+  let realtimeService: {
+    emitDeliveryCreated: jest.Mock;
+    emitDeliveryStatusUpdated: jest.Mock;
+    emitInventoryUpdated: jest.Mock;
+    emitReportStatusUpdated: jest.Mock;
+  };
   let batches: Map<string, MockBatch>;
   let orders: Map<string, MockOrder>;
   let orderItems: MockOrderItem[];
@@ -570,11 +577,19 @@ describe('DeliveryOrdersService', () => {
       invalidateBranchSummaryCache: jest.fn().mockResolvedValue(undefined),
     };
 
+    realtimeService = {
+      emitDeliveryCreated: jest.fn().mockReturnValue(true),
+      emitDeliveryStatusUpdated: jest.fn().mockReturnValue(true),
+      emitInventoryUpdated: jest.fn().mockReturnValue(true),
+      emitReportStatusUpdated: jest.fn().mockReturnValue(true),
+    };
+
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         DeliveryOrdersService,
         { provide: PrismaService, useValue: prisma },
         { provide: InventoryService, useValue: inventoryService },
+        { provide: RealtimeService, useValue: realtimeService },
       ],
     }).compile();
 
@@ -706,6 +721,34 @@ describe('DeliveryOrdersService', () => {
       expect(result.statusHistories[0].toStatus).toBe(DeliveryStatus.PENDING);
       expect(movements).toHaveLength(0);
       expect(inventoryService.invalidateBranchSummaryCache).toHaveBeenCalledWith(BRANCH_HN_ID);
+      expect(realtimeService.emitDeliveryCreated).toHaveBeenCalledTimes(1);
+      expect(realtimeService.emitDeliveryCreated).toHaveBeenCalledWith(
+        expect.objectContaining({
+          orderId: result.id,
+          orderCode: result.orderCode,
+          branchId: BRANCH_HN_ID,
+          status: DeliveryStatus.PENDING,
+          createdBy: DISPATCHER_HN.id,
+          createdAt: result.createdAt,
+        }),
+      );
+      expect(realtimeService.emitInventoryUpdated).toHaveBeenCalledTimes(1);
+      expect(realtimeService.emitInventoryUpdated).toHaveBeenCalledWith(
+        expect.objectContaining({
+          branchId: BRANCH_HN_ID,
+          action: 'ORDER_RESERVE',
+          productIds: [PRODUCT_1_ID],
+          batchIds: [BATCH_A_ID],
+          updatedBy: DISPATCHER_HN.id,
+          referenceId: result.id,
+        }),
+      );
+      expect(prisma.$transaction.mock.invocationCallOrder[0]).toBeLessThan(
+        realtimeService.emitDeliveryCreated.mock.invocationCallOrder[0],
+      );
+      expect(prisma.$transaction.mock.invocationCallOrder[0]).toBeLessThan(
+        realtimeService.emitInventoryUpdated.mock.invocationCallOrder[0],
+      );
 
       const lockCall = tx.$queryRaw.mock.calls.find(
         (call) => sqlContains(call[0], 'FOR UPDATE') && sqlContains(call[0], 'ORDER BY "id" ASC'),
@@ -796,6 +839,8 @@ describe('DeliveryOrdersService', () => {
       expect(batches.get(BATCH_A_ID)!.quantityReserved).toBe(10);
       expect(batches.get(BATCH_B_ID)!.quantityReserved).toBe(0);
       expect(inventoryService.invalidateBranchSummaryCache).not.toHaveBeenCalled();
+      expect(realtimeService.emitDeliveryCreated).not.toHaveBeenCalled();
+      expect(realtimeService.emitInventoryUpdated).not.toHaveBeenCalled();
     });
 
     it('rejects expired explicit batch with 409 Conflict', async () => {
@@ -957,6 +1002,23 @@ describe('DeliveryOrdersService', () => {
         note: 'Picking started',
       });
       expect(inventoryService.invalidateBranchSummaryCache).not.toHaveBeenCalled();
+      expect(realtimeService.emitDeliveryStatusUpdated).toHaveBeenCalledWith(
+        expect.objectContaining({
+          orderId: ORDER_1_ID,
+          orderCode: 'DO-20261219-0001',
+          branchId: BRANCH_HN_ID,
+          fromStatus: DeliveryStatus.PENDING,
+          toStatus: DeliveryStatus.PICKING,
+          changedBy: DISPATCHER_HN.id,
+          updatedAt: res.updatedAt,
+          note: 'Picking started',
+          failedReason: null,
+        }),
+      );
+      expect(realtimeService.emitInventoryUpdated).not.toHaveBeenCalled();
+      expect(prisma.$transaction.mock.invocationCallOrder[0]).toBeLessThan(
+        realtimeService.emitDeliveryStatusUpdated.mock.invocationCallOrder[0],
+      );
     });
 
     it('PENDING -> FAILED releases reserved quantity and saves failedReason', async () => {
@@ -974,6 +1036,23 @@ describe('DeliveryOrdersService', () => {
       expect(batches.get(BATCH_A_ID)!.version).toBe(2);
       expect(movements).toHaveLength(0);
       expect(inventoryService.invalidateBranchSummaryCache).toHaveBeenCalledWith(BRANCH_HN_ID);
+      expect(realtimeService.emitDeliveryStatusUpdated).toHaveBeenCalledWith(
+        expect.objectContaining({
+          orderId: ORDER_1_ID,
+          fromStatus: DeliveryStatus.PENDING,
+          toStatus: DeliveryStatus.FAILED,
+          failedReason: 'Customer cancelled',
+        }),
+      );
+      expect(realtimeService.emitInventoryUpdated).toHaveBeenCalledWith(
+        expect.objectContaining({
+          branchId: BRANCH_HN_ID,
+          action: 'ORDER_RELEASE',
+          productIds: [PRODUCT_1_ID],
+          batchIds: [BATCH_A_ID],
+          referenceId: ORDER_1_ID,
+        }),
+      );
     });
 
     it('PICKING -> SHIPPING exports stock and records EXPORT movement', async () => {
@@ -1002,6 +1081,23 @@ describe('DeliveryOrdersService', () => {
         createdBy: DISPATCHER_HN_ID,
       });
       expect(inventoryService.invalidateBranchSummaryCache).toHaveBeenCalledWith(BRANCH_HN_ID);
+      expect(realtimeService.emitDeliveryStatusUpdated).toHaveBeenCalledWith(
+        expect.objectContaining({
+          orderId: ORDER_1_ID,
+          fromStatus: DeliveryStatus.PICKING,
+          toStatus: DeliveryStatus.SHIPPING,
+          changedBy: DISPATCHER_HN.id,
+        }),
+      );
+      expect(realtimeService.emitInventoryUpdated).toHaveBeenCalledWith(
+        expect.objectContaining({
+          branchId: BRANCH_HN_ID,
+          action: 'ORDER_EXPORT',
+          productIds: [PRODUCT_1_ID],
+          batchIds: [BATCH_A_ID],
+          referenceId: ORDER_1_ID,
+        }),
+      );
     });
 
     it('PICKING -> FAILED releases reserved quantity and saves failedReason', async () => {
@@ -1018,6 +1114,13 @@ describe('DeliveryOrdersService', () => {
       expect(batches.get(BATCH_A_ID)!.quantityReserved).toBe(0);
       expect(movements).toHaveLength(0);
       expect(inventoryService.invalidateBranchSummaryCache).toHaveBeenCalledWith(BRANCH_HN_ID);
+      expect(realtimeService.emitInventoryUpdated).toHaveBeenCalledWith(
+        expect.objectContaining({
+          branchId: BRANCH_HN_ID,
+          action: 'ORDER_RELEASE',
+          referenceId: ORDER_1_ID,
+        }),
+      );
     });
 
     it('SHIPPING -> DELIVERED keeps stock unchanged and logs history', async () => {
@@ -1036,6 +1139,14 @@ describe('DeliveryOrdersService', () => {
       expect(batches.get(BATCH_A_ID)!.quantityReserved).toBe(0);
       expect(movements).toHaveLength(0);
       expect(inventoryService.invalidateBranchSummaryCache).not.toHaveBeenCalled();
+      expect(realtimeService.emitDeliveryStatusUpdated).toHaveBeenCalledWith(
+        expect.objectContaining({
+          orderId: ORDER_1_ID,
+          fromStatus: DeliveryStatus.SHIPPING,
+          toStatus: DeliveryStatus.DELIVERED,
+        }),
+      );
+      expect(realtimeService.emitInventoryUpdated).not.toHaveBeenCalled();
     });
 
     it('SHIPPING -> FAILED defaults restock=true, restores on_hand, records RETURN movement', async () => {
@@ -1063,6 +1174,15 @@ describe('DeliveryOrdersService', () => {
         referenceId: ORDER_1_ID,
       });
       expect(inventoryService.invalidateBranchSummaryCache).toHaveBeenCalledWith(BRANCH_HN_ID);
+      expect(realtimeService.emitInventoryUpdated).toHaveBeenCalledWith(
+        expect.objectContaining({
+          branchId: BRANCH_HN_ID,
+          action: 'ORDER_RETURN',
+          productIds: [PRODUCT_1_ID],
+          batchIds: [BATCH_A_ID],
+          referenceId: ORDER_1_ID,
+        }),
+      );
     });
 
     it('SHIPPING -> FAILED with restock=false leaves stock unchanged and writes no RETURN movement', async () => {
@@ -1086,6 +1206,15 @@ describe('DeliveryOrdersService', () => {
       expect(batches.get(BATCH_A_ID)!.quantityReserved).toBe(0);
       expect(movements).toHaveLength(0);
       expect(inventoryService.invalidateBranchSummaryCache).not.toHaveBeenCalled();
+      expect(realtimeService.emitDeliveryStatusUpdated).toHaveBeenCalledWith(
+        expect.objectContaining({
+          orderId: ORDER_1_ID,
+          fromStatus: DeliveryStatus.SHIPPING,
+          toStatus: DeliveryStatus.FAILED,
+          failedReason: 'Goods destroyed in transit',
+        }),
+      );
+      expect(realtimeService.emitInventoryUpdated).not.toHaveBeenCalled();
     });
 
     it('requires failedReason when transitioning to FAILED', async () => {
@@ -1128,6 +1257,8 @@ describe('DeliveryOrdersService', () => {
             ADMIN_USER,
           ),
         ).rejects.toThrow(ConflictException);
+        expect(realtimeService.emitDeliveryStatusUpdated).not.toHaveBeenCalled();
+        expect(realtimeService.emitInventoryUpdated).not.toHaveBeenCalled();
       },
     );
 

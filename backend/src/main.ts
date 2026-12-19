@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
+import { resolveCorsOrigin, SocketIoAdapter } from './realtime';
 
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create(AppModule);
@@ -21,18 +22,14 @@ async function bootstrap(): Promise<void> {
 
   app.useGlobalFilters(new AllExceptionsFilter());
 
-  const corsOrigin = configService.get<string>('CORS_ORIGIN');
-  const origin = corsOrigin
-    ? corsOrigin
-        .split(',')
-        .map((item) => item.trim())
-        .filter(Boolean)
-    : false;
+  const origin = resolveCorsOrigin(configService.get<string>('CORS_ORIGIN'));
 
   app.enableCors({
     origin,
     credentials: true,
   });
+
+  app.useWebSocketAdapter(new SocketIoAdapter(app, configService));
 
   app.enableShutdownHooks();
 

@@ -6,6 +6,7 @@ import { PrismaClient, UserRole } from '@prisma/client';
 import { AuthUser } from '../src/auth';
 import { InventoryService } from '../src/inventory/inventory.service';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { RealtimeService } from '../src/realtime';
 import { RedisService } from '../src/redis/redis.service';
 
 function makeFutureDate(daysFromToday: number): string {
@@ -36,9 +37,11 @@ async function main(): Promise<void> {
   } as unknown as RedisService;
 
   const configService = new ConfigService();
+  const realtimeService = new RealtimeService();
   const service = new InventoryService(
     prisma as unknown as PrismaService,
     redisStub,
+    realtimeService,
     configService,
   );
 

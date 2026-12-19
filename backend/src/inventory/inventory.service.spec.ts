@@ -13,6 +13,7 @@ import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { AuthUser, BranchScopeGuard, RolesGuard } from '../auth';
 import { PrismaService } from '../prisma/prisma.service';
+import { RealtimeService } from '../realtime';
 import { RedisService } from '../redis/redis.service';
 import { BatchesController } from './batches.controller';
 import { AdjustInventoryDto } from './dto/adjust-inventory.dto';
@@ -155,6 +156,12 @@ function createMockContext(
 
 describe('InventoryService', () => {
   let service: InventoryService;
+  let realtimeService: {
+    emitInventoryUpdated: jest.Mock;
+    emitDeliveryCreated: jest.Mock;
+    emitDeliveryStatusUpdated: jest.Mock;
+    emitReportStatusUpdated: jest.Mock;
+  };
   let redisPipeline: {
     incr: jest.Mock;
     expire: jest.Mock;
@@ -220,11 +227,19 @@ describe('InventoryService', () => {
       },
     };
 
+    realtimeService = {
+      emitInventoryUpdated: jest.fn().mockReturnValue(true),
+      emitDeliveryCreated: jest.fn().mockReturnValue(true),
+      emitDeliveryStatusUpdated: jest.fn().mockReturnValue(true),
+      emitReportStatusUpdated: jest.fn().mockReturnValue(true),
+    };
+
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         InventoryService,
         { provide: PrismaService, useValue: prisma },
         { provide: RedisService, useValue: { getClient: () => redisClient } },
+        { provide: RealtimeService, useValue: realtimeService },
         {
           provide: ConfigService,
           useValue: { get: (_key: string, defaultVal?: string) => defaultVal },
@@ -407,6 +422,20 @@ describe('InventoryService', () => {
       expect(redisPipeline.incr).toHaveBeenCalledWith(`inventory:summary:version:${BRANCH_HN_ID}`);
       expect(redisPipeline.incr).toHaveBeenCalledWith('inventory:summary:version:all');
       expect(redisPipeline.exec).toHaveBeenCalledTimes(1);
+      expect(realtimeService.emitInventoryUpdated).toHaveBeenCalledTimes(1);
+      expect(realtimeService.emitInventoryUpdated).toHaveBeenCalledWith(
+        expect.objectContaining({
+          branchId: BRANCH_HN_ID,
+          action: 'IMPORT',
+          productIds: [PRODUCT_ID],
+          batchIds: [BATCH_1_ID],
+          updatedBy: MANAGER_HN.id,
+          referenceId: 'mov-1',
+        }),
+      );
+      expect(prisma.$transaction.mock.invocationCallOrder[0]).toBeLessThan(
+        realtimeService.emitInventoryUpdated.mock.invocationCallOrder[0],
+      );
     });
 
     it('merges into existing batch and rejects mismatched expiration date', async () => {
@@ -461,6 +490,14 @@ describe('InventoryService', () => {
 
       expect(merged.created).toBe(false);
       expect(merged.batch.quantityOnHand).toBe(30);
+      expect(realtimeService.emitInventoryUpdated).toHaveBeenCalledTimes(1);
+      expect(realtimeService.emitInventoryUpdated).toHaveBeenCalledWith(
+        expect.objectContaining({
+          branchId: BRANCH_HN_ID,
+          action: 'IMPORT',
+          batchIds: [BATCH_1_ID],
+        }),
+      );
       expect(tx.productBatch.update).toHaveBeenCalledWith(
         expect.objectContaining({
           where: { id: BATCH_1_ID },
@@ -573,6 +610,19 @@ describe('InventoryService', () => {
         },
       ]);
       expect(redisPipeline.exec).toHaveBeenCalledTimes(1);
+      expect(realtimeService.emitInventoryUpdated).toHaveBeenCalledTimes(1);
+      expect(realtimeService.emitInventoryUpdated).toHaveBeenCalledWith(
+        expect.objectContaining({
+          branchId: BRANCH_HN_ID,
+          action: 'EXPORT',
+          productIds: [PRODUCT_ID],
+          batchIds: [BATCH_2_ID, BATCH_1_ID],
+          updatedBy: MANAGER_HN.id,
+        }),
+      );
+      expect(prisma.$transaction.mock.invocationCallOrder[0]).toBeLessThan(
+        realtimeService.emitInventoryUpdated.mock.invocationCallOrder[0],
+      );
     });
 
     it('rejects export when available stock is insufficient (anti-negative stock)', async () => {
@@ -598,6 +648,7 @@ describe('InventoryService', () => {
       ).rejects.toThrow(ConflictException);
       expect(tx.productBatch.update).not.toHaveBeenCalled();
       expect(redisPipeline.exec).not.toHaveBeenCalled();
+      expect(realtimeService.emitInventoryUpdated).not.toHaveBeenCalled();
     });
   });
 
@@ -644,6 +695,7 @@ describe('InventoryService', () => {
           MANAGER_HN,
         ),
       ).rejects.toThrow(ConflictException);
+      expect(realtimeService.emitInventoryUpdated).not.toHaveBeenCalled();
     });
 
     it('blocks non-ADMIN from adjusting another branch batch', async () => {
@@ -704,6 +756,21 @@ describe('InventoryService', () => {
       expect(res.batch.quantityOnHand).toBe(7);
       expect(res.movement.type).toBe(StockMovementType.ADJUSTMENT);
       expect(redisPipeline.exec).toHaveBeenCalledTimes(1);
+      expect(realtimeService.emitInventoryUpdated).toHaveBeenCalledTimes(1);
+      expect(realtimeService.emitInventoryUpdated).toHaveBeenCalledWith(
+        expect.objectContaining({
+          branchId: BRANCH_HN_ID,
+          action: 'ADJUST',
+          reason: 'Cycle count variance',
+          productIds: [PRODUCT_ID],
+          batchIds: [BATCH_1_ID],
+          updatedBy: MANAGER_HN.id,
+          referenceId: 'mov-1',
+        }),
+      );
+      expect(prisma.$transaction.mock.invocationCallOrder[0]).toBeLessThan(
+        realtimeService.emitInventoryUpdated.mock.invocationCallOrder[0],
+      );
     });
   });
 

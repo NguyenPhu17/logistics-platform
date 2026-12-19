@@ -11,6 +11,7 @@ import { AuthUser } from '../auth';
 import { InventoryService } from '../inventory/inventory.service';
 import { LockedBatchRow } from '../inventory/inventory.types';
 import { PrismaService } from '../prisma/prisma.service';
+import { InventoryUpdatedAction, RealtimeService } from '../realtime';
 import {
   ALLOWED_DELIVERY_TRANSITIONS,
   MOVEMENT_REFERENCE_TYPE_DELIVERY_ORDER,
@@ -113,6 +114,7 @@ export class DeliveryOrdersService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly inventoryService: InventoryService,
+    private readonly realtimeService: RealtimeService,
   ) {}
 
   async findAll(
@@ -473,6 +475,24 @@ export class DeliveryOrdersService {
     }
 
     await this.inventoryService.invalidateBranchSummaryCache(branchId);
+    this.realtimeService.emitDeliveryCreated({
+      orderId: createdOrder.id,
+      orderCode: createdOrder.orderCode,
+      branchId: createdOrder.branchId,
+      status: createdOrder.status,
+      createdBy: createdOrder.createdBy,
+      createdAt: createdOrder.createdAt,
+    });
+    this.realtimeService.emitInventoryUpdated({
+      branchId: createdOrder.branchId,
+      action: 'ORDER_RESERVE',
+      reason: `Stock reserved for delivery order ${createdOrder.orderCode}`,
+      productIds: Array.from(new Set(createdOrder.items.map((item) => item.productId))),
+      batchIds: Array.from(new Set(createdOrder.items.map((item) => item.batchId))),
+      updatedBy: currentUser.id,
+      updatedAt: createdOrder.updatedAt,
+      referenceId: createdOrder.id,
+    });
     return createdOrder;
   }
 
@@ -600,6 +620,9 @@ export class DeliveryOrdersService {
           shouldRestock);
 
       let inventoryChanged = false;
+      let inventoryAction: InventoryUpdatedAction | null = null;
+      const affectedProductIds = new Set<string>();
+      const affectedBatchIds = new Set<string>();
 
       if (needsInventoryUpdate) {
         const items = await tx.deliveryOrderItem.findMany({
@@ -653,6 +676,9 @@ export class DeliveryOrdersService {
                 },
               });
               inventoryChanged = true;
+              inventoryAction = 'ORDER_RELEASE';
+              affectedProductIds.add(item.productId);
+              affectedBatchIds.add(batch.id);
             } else if (
               fromStatus === DeliveryStatus.PICKING &&
               toStatus === DeliveryStatus.SHIPPING
@@ -696,6 +722,9 @@ export class DeliveryOrdersService {
                 },
               });
               inventoryChanged = true;
+              inventoryAction = 'ORDER_EXPORT';
+              affectedProductIds.add(item.productId);
+              affectedBatchIds.add(batch.id);
             } else if (
               fromStatus === DeliveryStatus.SHIPPING &&
               toStatus === DeliveryStatus.FAILED &&
@@ -731,6 +760,9 @@ export class DeliveryOrdersService {
                 },
               });
               inventoryChanged = true;
+              inventoryAction = 'ORDER_RETURN';
+              affectedProductIds.add(item.productId);
+              affectedBatchIds.add(batch.id);
             }
           }
         }
@@ -774,13 +806,45 @@ export class DeliveryOrdersService {
 
       return {
         order: this.mapOrderDetail(updatedOrder),
+        fromStatus,
+        toStatus,
+        note,
+        failedReason: toStatus === DeliveryStatus.FAILED ? failedReason : null,
         inventoryChanged,
+        inventoryAction,
+        affectedProductIds: Array.from(affectedProductIds),
+        affectedBatchIds: Array.from(affectedBatchIds),
         branchId: lockedOrder.branch_id,
       };
     });
 
     if (result.inventoryChanged) {
       await this.inventoryService.invalidateBranchSummaryCache(result.branchId);
+    }
+
+    this.realtimeService.emitDeliveryStatusUpdated({
+      orderId: result.order.id,
+      orderCode: result.order.orderCode,
+      branchId: result.order.branchId,
+      fromStatus: result.fromStatus,
+      toStatus: result.toStatus,
+      changedBy: currentUser.id,
+      updatedAt: result.order.updatedAt,
+      note: result.note,
+      failedReason: result.failedReason,
+    });
+
+    if (result.inventoryChanged && result.inventoryAction) {
+      this.realtimeService.emitInventoryUpdated({
+        branchId: result.branchId,
+        action: result.inventoryAction,
+        reason: `Inventory updated by delivery order ${result.order.orderCode} (${result.fromStatus} -> ${result.toStatus})`,
+        productIds: result.affectedProductIds,
+        batchIds: result.affectedBatchIds,
+        updatedBy: currentUser.id,
+        updatedAt: result.order.updatedAt,
+        referenceId: result.order.id,
+      });
     }
 
     return result.order;
