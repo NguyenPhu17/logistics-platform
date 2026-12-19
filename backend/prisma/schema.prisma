@@ -6,3 +6,247 @@ datasource db {
   provider = "postgresql"
   url      = env("DATABASE_URL")
 }
+
+enum UserRole {
+  ADMIN
+  WAREHOUSE_MANAGER
+  DISPATCHER
+
+  @@map("user_role")
+}
+
+enum StockMovementType {
+  IMPORT
+  EXPORT
+  RETURN
+  ADJUSTMENT
+
+  @@map("stock_movement_type")
+}
+
+enum DeliveryStatus {
+  PENDING
+  PICKING
+  SHIPPING
+  DELIVERED
+  FAILED
+
+  @@map("delivery_status")
+}
+
+enum ReportType {
+  INVENTORY_SUMMARY
+  STOCK_MOVEMENTS
+  DELIVERY_ORDERS
+  EXPIRING_BATCHES
+
+  @@map("report_type")
+}
+
+enum ReportFormat {
+  XLSX
+  PDF
+
+  @@map("report_format")
+}
+
+enum ReportStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+
+  @@map("report_status")
+}
+
+model Branch {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code      String   @unique @db.VarChar(32)
+  name      String   @db.VarChar(150)
+  address   String   @db.Text
+  phone     String?  @db.VarChar(20)
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  users          User[]
+  productBatches ProductBatch[]
+  stockMovements StockMovement[]
+  deliveryOrders DeliveryOrder[]
+
+  @@map("branches")
+}
+
+model User {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  email        String   @unique @db.VarChar(255)
+  passwordHash String   @map("password_hash") @db.VarChar(255)
+  fullName     String   @map("full_name") @db.VarChar(150)
+  role         UserRole
+  branchId     String?  @map("branch_id") @db.Uuid
+  isActive     Boolean  @default(true) @map("is_active")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt    DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  branch                  Branch?                 @relation(fields: [branchId], references: [id])
+  stockMovements          StockMovement[]
+  createdDeliveryOrders   DeliveryOrder[]         @relation("DeliveryOrderCreatedBy")
+  assignedDeliveryOrders  DeliveryOrder[]         @relation("DeliveryOrderAssignedTo")
+  deliveryStatusHistories DeliveryStatusHistory[]
+  reportJobs              ReportJob[]
+
+  @@index([branchId, role])
+  @@map("users")
+}
+
+model Product {
+  id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  sku               String   @unique @db.VarChar(64)
+  name              String   @db.VarChar(200)
+  description       String?  @db.Text
+  unit              String   @db.VarChar(32)
+  minStockThreshold Int      @default(0) @map("min_stock_threshold")
+  isActive          Boolean  @default(true) @map("is_active")
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt         DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  productBatches     ProductBatch[]
+  stockMovements     StockMovement[]
+  deliveryOrderItems DeliveryOrderItem[]
+
+  @@map("products")
+}
+
+model ProductBatch {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  branchId         String    @map("branch_id") @db.Uuid
+  productId        String    @map("product_id") @db.Uuid
+  batchNumber      String    @map("batch_number") @db.VarChar(64)
+  importedAt       DateTime  @default(now()) @map("imported_at") @db.Timestamptz
+  manufacturedAt   DateTime? @map("manufactured_at") @db.Date
+  expiredAt        DateTime  @map("expired_at") @db.Date
+  initialQuantity  Int       @map("initial_quantity")
+  quantityOnHand   Int       @map("quantity_on_hand")
+  quantityReserved Int       @default(0) @map("quantity_reserved")
+  version          Int       @default(1)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt        DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  branch             Branch              @relation(fields: [branchId], references: [id])
+  product            Product             @relation(fields: [productId], references: [id])
+  stockMovements     StockMovement[]
+  deliveryOrderItems DeliveryOrderItem[]
+
+  @@unique([branchId, productId, batchNumber])
+  @@index([branchId, productId, expiredAt(sort: Asc)])
+  @@map("product_batches")
+}
+
+model StockMovement {
+  id            String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  branchId      String            @map("branch_id") @db.Uuid
+  productId     String            @map("product_id") @db.Uuid
+  batchId       String            @map("batch_id") @db.Uuid
+  type          StockMovementType
+  quantityDelta Int               @map("quantity_delta")
+  balanceBefore Int               @map("balance_before")
+  balanceAfter  Int               @map("balance_after")
+  referenceType String?           @map("reference_type") @db.VarChar(32)
+  referenceId   String?           @map("reference_id") @db.Uuid
+  note          String?           @db.Text
+  createdBy     String            @map("created_by") @db.Uuid
+  createdAt     DateTime          @default(now()) @map("created_at") @db.Timestamptz
+
+  branch  Branch       @relation(fields: [branchId], references: [id])
+  product Product      @relation(fields: [productId], references: [id])
+  batch   ProductBatch @relation(fields: [batchId], references: [id])
+  creator User         @relation(fields: [createdBy], references: [id])
+
+  @@index([branchId, createdAt(sort: Desc)])
+  @@index([batchId, createdAt(sort: Desc)])
+  @@index([referenceType, referenceId])
+  @@map("stock_movements")
+}
+
+model DeliveryOrder {
+  id              String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orderCode       String         @unique @map("order_code") @db.VarChar(32)
+  branchId        String         @map("branch_id") @db.Uuid
+  status          DeliveryStatus @default(PENDING)
+  recipientName   String         @map("recipient_name") @db.VarChar(150)
+  recipientPhone  String         @map("recipient_phone") @db.VarChar(20)
+  deliveryAddress String         @map("delivery_address") @db.Text
+  note            String?        @db.Text
+  assignedTo      String?        @map("assigned_to") @db.Uuid
+  createdBy       String         @map("created_by") @db.Uuid
+  failedReason    String?        @map("failed_reason") @db.Text
+  version         Int            @default(1)
+  createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  branch          Branch                  @relation(fields: [branchId], references: [id])
+  assignee        User?                   @relation("DeliveryOrderAssignedTo", fields: [assignedTo], references: [id])
+  creator         User                    @relation("DeliveryOrderCreatedBy", fields: [createdBy], references: [id])
+  items           DeliveryOrderItem[]
+  statusHistories DeliveryStatusHistory[]
+
+  @@index([branchId, status, createdAt(sort: Desc)])
+  @@index([assignedTo, status])
+  @@map("delivery_orders")
+}
+
+model DeliveryOrderItem {
+  id              String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  deliveryOrderId String @map("delivery_order_id") @db.Uuid
+  productId       String @map("product_id") @db.Uuid
+  batchId         String @map("batch_id") @db.Uuid
+  quantity        Int
+
+  deliveryOrder DeliveryOrder @relation(fields: [deliveryOrderId], references: [id], onDelete: Cascade)
+  product       Product       @relation(fields: [productId], references: [id])
+  batch         ProductBatch  @relation(fields: [batchId], references: [id])
+
+  @@unique([deliveryOrderId, batchId])
+  @@index([deliveryOrderId])
+  @@index([batchId])
+  @@map("delivery_order_items")
+}
+
+model DeliveryStatusHistory {
+  id              String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  deliveryOrderId String          @map("delivery_order_id") @db.Uuid
+  fromStatus      DeliveryStatus? @map("from_status")
+  toStatus        DeliveryStatus  @map("to_status")
+  changedBy       String          @map("changed_by") @db.Uuid
+  note            String?         @db.Text
+  createdAt       DateTime        @default(now()) @map("created_at") @db.Timestamptz
+
+  deliveryOrder DeliveryOrder @relation(fields: [deliveryOrderId], references: [id], onDelete: Cascade)
+  changer       User          @relation(fields: [changedBy], references: [id])
+
+  @@index([deliveryOrderId, createdAt(sort: Asc)])
+  @@map("delivery_status_histories")
+}
+
+model ReportJob {
+  id           String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  type         ReportType
+  format       ReportFormat
+  status       ReportStatus @default(PENDING)
+  filters      Json         @default("{}") @db.JsonB
+  filePath     String?      @map("file_path") @db.Text
+  fileName     String?      @map("file_name") @db.VarChar(255)
+  totalRows    Int?         @map("total_rows")
+  errorMessage String?      @map("error_message") @db.Text
+  requestedBy  String       @map("requested_by") @db.Uuid
+  startedAt    DateTime?    @map("started_at") @db.Timestamptz
+  completedAt  DateTime?    @map("completed_at") @db.Timestamptz
+  createdAt    DateTime     @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt    DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  requester User @relation(fields: [requestedBy], references: [id])
+
+  @@index([requestedBy, createdAt(sort: Desc)])
+  @@index([status])
+  @@map("report_jobs")
+}
