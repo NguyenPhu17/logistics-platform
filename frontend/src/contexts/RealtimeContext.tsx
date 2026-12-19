@@ -11,10 +11,12 @@ import {
 import { io, type Socket } from 'socket.io-client';
 import { authApi, onUnauthorized, tokenStorage } from '../api';
 import { env } from '../lib/env';
+import { REPORT_TYPE_META } from '../lib/reports';
 import type {
   DeliveryCreatedEvent,
   DeliveryStatusUpdatedEvent,
   InventoryUpdatedEvent,
+  ReportStatusUpdatedEvent,
 } from '../types';
 import { useAuth } from './AuthContext';
 import { useToast } from './ToastContext';
@@ -30,6 +32,9 @@ export interface RealtimeContextValue {
     listener: EventListener<DeliveryStatusUpdatedEvent>,
   ) => () => void;
   subscribeInventoryUpdated: (listener: EventListener<InventoryUpdatedEvent>) => () => void;
+  subscribeReportStatusUpdated: (
+    listener: EventListener<ReportStatusUpdatedEvent>,
+  ) => () => void;
 }
 
 const REALTIME_NAMESPACE = '/realtime';
@@ -61,6 +66,9 @@ export function RealtimeProvider({ children }: RealtimeProviderProps) {
     new Set(),
   );
   const inventoryUpdatedListenersRef = useRef<Set<EventListener<InventoryUpdatedEvent>>>(new Set());
+  const reportStatusListenersRef = useRef<Set<EventListener<ReportStatusUpdatedEvent>>>(
+    new Set(),
+  );
 
   const showToastRef = useRef(showToast);
   useEffect(() => {
@@ -198,6 +206,36 @@ export function RealtimeProvider({ children }: RealtimeProviderProps) {
       });
     };
 
+    const handleReportStatusUpdated = (payload: ReportStatusUpdatedEvent) => {
+      reportStatusListenersRef.current.forEach((listener) => {
+        listener(payload);
+      });
+
+      const typeLabel = REPORT_TYPE_META[payload.type]?.label ?? payload.type;
+
+      if (payload.status === 'COMPLETED') {
+        const detailParts: string[] = [];
+        if (payload.fileName) {
+          detailParts.push(payload.fileName);
+        }
+        if (typeof payload.totalRows === 'number') {
+          detailParts.push(`${new Intl.NumberFormat('vi-VN').format(payload.totalRows)} dòng`);
+        }
+
+        showToastRef.current({
+          type: 'success',
+          title: `Báo cáo "${typeLabel}" (${payload.format}) đã hoàn tất`,
+          description: detailParts.length > 0 ? detailParts.join(' · ') : undefined,
+        });
+      } else if (payload.status === 'FAILED') {
+        showToastRef.current({
+          type: 'error',
+          title: `Xuất báo cáo "${typeLabel}" (${payload.format}) thất bại`,
+          description: payload.errorMessage ?? 'Đã xảy ra lỗi trong quá trình xử lý nền.',
+        });
+      }
+    };
+
     socket.on('connect', handleConnect);
     socket.on('disconnect', handleDisconnect);
     socket.on('connect_error', handleConnectError);
@@ -206,6 +244,7 @@ export function RealtimeProvider({ children }: RealtimeProviderProps) {
     socket.on('delivery.created', handleDeliveryCreated);
     socket.on('delivery.status_updated', handleDeliveryStatusUpdated);
     socket.on('inventory.updated', handleInventoryUpdated);
+    socket.on('report.status_updated', handleReportStatusUpdated);
 
     return () => {
       socket.removeAllListeners();
@@ -248,18 +287,30 @@ export function RealtimeProvider({ children }: RealtimeProviderProps) {
     [],
   );
 
+  const subscribeReportStatusUpdated = useCallback(
+    (listener: EventListener<ReportStatusUpdatedEvent>) => {
+      reportStatusListenersRef.current.add(listener);
+      return () => {
+        reportStatusListenersRef.current.delete(listener);
+      };
+    },
+    [],
+  );
+
   const value = useMemo<RealtimeContextValue>(
     () => ({
       connectionStatus,
       subscribeDeliveryCreated,
       subscribeDeliveryStatusUpdated,
       subscribeInventoryUpdated,
+      subscribeReportStatusUpdated,
     }),
     [
       connectionStatus,
       subscribeDeliveryCreated,
       subscribeDeliveryStatusUpdated,
       subscribeInventoryUpdated,
+      subscribeReportStatusUpdated,
     ],
   );
 

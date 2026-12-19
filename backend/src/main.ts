@@ -27,6 +27,7 @@ async function bootstrap(): Promise<void> {
   app.enableCors({
     origin,
     credentials: true,
+    exposedHeaders: ['Content-Disposition'],
   });
 
   app.useWebSocketAdapter(new SocketIoAdapter(app, configService));

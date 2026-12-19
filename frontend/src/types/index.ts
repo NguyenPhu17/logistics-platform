@@ -63,3 +63,14 @@ export type {
   QueryProductsParams,
   UpdateProductPayload,
 } from './product';
+export type {
+  CreateReportPayload,
+  QueryReportsParams,
+  ReportFilters,
+  ReportFormat,
+  ReportJob,
+  ReportRequesterSummary,
+  ReportStatus,
+  ReportStatusUpdatedEvent,
+  ReportType,
+} from './report';

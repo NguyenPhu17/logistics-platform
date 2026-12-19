@@ -6,5 +6,6 @@ export { deliveryOrdersApi } from './deliveryOrdersApi';
 export { httpClient } from './httpClient';
 export { inventoryApi } from './inventoryApi';
 export { productsApi } from './productsApi';
+export { reportsApi } from './reportsApi';
 export { tokenStorage } from './tokenStorage';
 export { usersApi } from './usersApi';
