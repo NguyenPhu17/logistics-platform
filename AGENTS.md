@@ -1,32 +1,32 @@
-# Quy tắc làm việc cho AI
+# AI Working Rules
 
-## Nguồn tham chiếu
+## References
 
-- Đề bài & phạm vi cố định: `docs/spec.md`
-- Kiến trúc, DB schema, API & checklist task: `docs/plan.md`
-- Không tự ý sửa `docs/spec.md`.
+- Problem statement & fixed scope: `docs/spec.md`
+- Architecture, DB schema, API & task checklist: `docs/plan.md`
+- Do not modify `docs/spec.md` without approval.
 
-## Cấu trúc thư mục
+## Directory Structure
 
 - `/frontend`: React + Vite + TypeScript + Tailwind CSS + Socket.IO client
 - `/backend`: NestJS (TypeScript), Prisma (PostgreSQL), Redis, RabbitMQ worker, Socket.IO
-- `/infra`: File Docker, Nginx, cấu hình monitoring (Phase 2)
+- `/infra`: Docker files, Nginx, monitoring config (Phase 2)
 - `/docs`: `spec.md`, `plan.md`
 
-## Lệnh vận hành & kiểm tra
+## Run & Verify Commands
 
-- Hạ tầng dev tối giản: `docker compose -f docker-compose.yml up -d postgres redis`
-- Bật RabbitMQ (khi tới Task 12+): `docker compose -f docker-compose.yml --profile queue up -d rabbitmq`
+- Minimal dev infra: `docker compose -f docker-compose.yml up -d postgres redis`
+- Start RabbitMQ (Task 12+): `docker compose -f docker-compose.yml --profile queue up -d rabbitmq`
 - Backend dev: `cd backend && npm run start:dev`
 - Frontend dev: `cd frontend && npm run dev`
-- Backend verify (chạy sau khi sửa code): `cd backend && npm run build && npm test` (và `npx prisma generate` / `migrate` khi đổi schema)
-- Frontend verify (chạy sau khi sửa code): `cd frontend && npm run build`
+- Backend verify (run after code changes): `cd backend && npm run build && npm test` (and `npx prisma generate` / `migrate` on schema changes)
+- Frontend verify (run after code changes): `cd frontend && npm run build`
 
-## Quy tắc bắt buộc
+## Mandatory Rules
 
-1. **Phạm vi:** Chỉ làm đúng 1 task được giao trong `docs/plan.md`, không tự sửa/xóa file không liên quan, không tự làm sang task tiếp theo.
-2. **Tech stack:** Không tự đổi stack, không thêm app mobile, không cài thêm thư viện nặng khi chưa hỏi.
-3. **Database & Chống âm kho:** Dùng Prisma + PostgreSQL. Mọi thao tác trừ/giữ/hoàn tồn kho bắt buộc chạy trong transaction, khóa dòng theo `ORDER BY id ASC ... FOR UPDATE`, và luôn ghi `stock_movements`. Không tự sửa các file migration cũ đã chạy.
-4. **Nghiệp vụ & Phân quyền:** Tuân thủ base path `/api/v1`, kiểm tra RBAC và phạm vi `branch_id` với tài khoản không phải `ADMIN`. Chuyển trạng thái đơn giao hàng sai State Machine phải trả `409 Conflict`.
-5. **Bảo mật & Code sạch:** Không hardcode secret/mật khẩu (dùng biến môi trường + `.env.example`). Giữ code gọn, không viết comment thừa.
-6. **Báo cáo sau khi xong:** Liệt kê ngắn gọn file đã tạo/sửa, lệnh đã chạy để kiểm chứng và kết quả.
+1. **Scope:** Only implement the single assigned task from `docs/plan.md`. Do not modify/delete unrelated files or jump ahead to the next task.
+2. **Tech stack:** Do not change the stack, add a mobile app, or install heavy dependencies without asking first.
+3. **Database & Anti-negative stock:** Use Prisma + PostgreSQL. All stock deduction, reservation, and restock operations must run inside a transaction, lock rows with `ORDER BY id ASC ... FOR UPDATE`, and always write to `stock_movements`. Do not modify existing migrations that have already been applied.
+4. **Business logic & Authorization:** Follow the `/api/v1` base path. Enforce RBAC and `branch_id` scoping for non-`ADMIN` accounts. Invalid delivery order state transitions must return `409 Conflict`.
+5. **Security & Clean code:** Never hardcode secrets or passwords (use environment variables + `.env.example`). Keep code clean with no unnecessary comments.
+6. **Completion report:** Briefly list created/modified files, verification commands executed, and their results.
