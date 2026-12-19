@@ -2,9 +2,11 @@ import { PanelLeftClose, PanelLeftOpen, X } from 'lucide-react';
 import { NavLink } from 'react-router-dom';
 import { cn } from '../lib/cn';
 import { NAV_ITEMS } from '../routes/navigation';
+import type { UserRole } from '../types';
 import { BrandLogo } from './BrandLogo';
 
 interface SidebarProps {
+  userRole?: UserRole | null;
   mobileOpen: boolean;
   onCloseMobile: () => void;
   collapsed: boolean;
@@ -12,11 +14,16 @@ interface SidebarProps {
 }
 
 export function Sidebar({
+  userRole = null,
   mobileOpen,
   onCloseMobile,
   collapsed,
   onToggleCollapse,
 }: SidebarProps) {
+  const visibleItems = userRole
+    ? NAV_ITEMS.filter((item) => item.allowedRoles.includes(userRole))
+    : [];
+
   return (
     <>
       {mobileOpen && (
@@ -60,7 +67,7 @@ export function Sidebar({
             </p>
           )}
           <ul className="space-y-1">
-            {NAV_ITEMS.map((item) => {
+            {visibleItems.map((item) => {
               const Icon = item.icon;
               return (
                 <li key={item.path}>

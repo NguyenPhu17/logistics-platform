@@ -17,6 +17,7 @@ export const NAV_ITEMS: NavItem[] = [
     subtitle: 'Theo dõi nhanh tồn kho, cảnh báo lô hết hạn và tình hình giao hàng.',
     icon: LayoutDashboard,
     end: true,
+    allowedRoles: ['ADMIN', 'WAREHOUSE_MANAGER', 'DISPATCHER'],
     plannedTask: 'Task 08 · Task 11',
     description:
       'Trang tổng quan hợp nhất chỉ số tồn kho theo chi nhánh, cảnh báo sắp hết hàng và tiến độ đơn giao hàng theo thời gian thực.',
@@ -33,6 +34,7 @@ export const NAV_ITEMS: NavItem[] = [
     title: 'Tồn kho & Lô hàng',
     subtitle: 'Quản lý lô hàng FEFO, nhập xuất điều chỉnh và sổ cái biến động tồn kho.',
     icon: Boxes,
+    allowedRoles: ['ADMIN', 'WAREHOUSE_MANAGER', 'DISPATCHER'],
     plannedTask: 'Task 08',
     description:
       'Theo dõi tồn thực tế, tồn giữ chỗ và khả dụng theo chi nhánh × sản phẩm × lô hàng, kèm lịch sử sổ cái bất biến.',
@@ -57,6 +59,7 @@ export const NAV_ITEMS: NavItem[] = [
     title: 'Điều phối Đơn giao hàng',
     subtitle: 'Quản lý vòng đời đơn giao hàng theo State Machine và cập nhật real-time.',
     icon: Truck,
+    allowedRoles: ['ADMIN', 'WAREHOUSE_MANAGER', 'DISPATCHER'],
     plannedTask: 'Task 11',
     description:
       'Tạo đơn giao hàng tự động phân bổ FEFO hoặc chọn lô chỉ định, gán nhân viên và theo dõi lịch sử chuyển trạng thái.',
@@ -80,6 +83,7 @@ export const NAV_ITEMS: NavItem[] = [
     title: 'Danh mục Sản phẩm',
     subtitle: 'Quản lý SKU, đơn vị tính và ngưỡng cảnh báo tồn kho tối thiểu.',
     icon: Package,
+    allowedRoles: ['ADMIN', 'WAREHOUSE_MANAGER', 'DISPATCHER'],
     plannedTask: 'Task 06',
     description:
       'Danh mục sản phẩm dùng chung toàn hệ thống, định danh duy nhất bằng mã SKU và kiểm soát trạng thái kích hoạt.',
@@ -101,6 +105,7 @@ export const NAV_ITEMS: NavItem[] = [
     title: 'Quản lý Chi nhánh kho',
     subtitle: 'Quản trị mạng lưới kho hàng, mã chi nhánh và phạm vi dữ liệu.',
     icon: Building2,
+    allowedRoles: ['ADMIN', 'WAREHOUSE_MANAGER'],
     plannedTask: 'Task 06',
     description:
       'Khai báo và theo dõi trạng thái hoạt động của từng chi nhánh kho, làm cơ sở phân quyền và cô lập dữ liệu tồn kho.',
@@ -121,6 +126,7 @@ export const NAV_ITEMS: NavItem[] = [
     title: 'Báo cáo & Xuất dữ liệu',
     subtitle: 'Khởi tạo và tải báo cáo Excel / PDF xử lý nền qua RabbitMQ.',
     icon: BarChart3,
+    allowedRoles: ['ADMIN', 'WAREHOUSE_MANAGER'],
     plannedTask: 'Task 13',
     description:
       'Gửi yêu cầu xuất báo cáo tồn kho, sổ cái, đơn giao hàng và lô sắp hết hạn không chặn luồng thao tác người dùng.',
@@ -141,6 +147,7 @@ export const NAV_ITEMS: NavItem[] = [
     title: 'Quản lý Người dùng',
     subtitle: 'Quản trị tài khoản nhân viên, vai trò (RBAC) và chi nhánh trực thuộc.',
     icon: Users,
+    allowedRoles: ['ADMIN'],
     plannedTask: 'Task 05',
     description:
       'Khu vực dành cho ADMIN để tạo tài khoản, gán vai trò ADMIN / WAREHOUSE_MANAGER / DISPATCHER và khóa/mở khóa người dùng.',
