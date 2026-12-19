@@ -8,8 +8,10 @@ import { HealthModule } from './health/health.module';
 import { InventoryModule } from './inventory/inventory.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { ProductsModule } from './products/products.module';
+import { RabbitMqModule } from './rabbitmq/rabbitmq.module';
 import { RealtimeModule } from './realtime';
 import { RedisModule } from './redis/redis.module';
+import { ReportsModule } from './reports/reports.module';
 import { UsersModule } from './users/users.module';
 
 @Module({
@@ -20,6 +22,7 @@ import { UsersModule } from './users/users.module';
     }),
     PrismaModule,
     RedisModule,
+    RabbitMqModule,
     AuthModule,
     RealtimeModule,
     UsersModule,
@@ -27,6 +30,7 @@ import { UsersModule } from './users/users.module';
     ProductsModule,
     InventoryModule,
     DeliveryOrdersModule,
+    ReportsModule,
     HealthModule,
   ],
   providers: [

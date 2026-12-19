@@ -107,4 +107,75 @@ describe('HealthController', () => {
     expect(result.services.database.status).toBe('down');
     expect(result.services.redis.status).toBe('down');
   });
+
+  describe('with RabbitMQ configured', () => {
+    it('returns 200 OK including rabbitmq=up when RabbitMQ is reachable', async () => {
+      const rabbitMq = {
+        isConfigured: jest.fn(() => true),
+        ping: jest.fn().mockResolvedValue(true),
+      };
+      const service = new HealthService(
+        prismaService as unknown as PrismaService,
+        redisService as unknown as RedisService,
+        rabbitMq as never,
+      );
+      const ctrl = new HealthController(service);
+      prismaService.$queryRaw.mockResolvedValue([{ '?column?': 1 }]);
+      redisService.ping.mockResolvedValue('PONG');
+      const { res, statusMock } = createMockResponse();
+
+      const result = await ctrl.check(res);
+
+      expect(statusMock).toHaveBeenCalledWith(HttpStatus.OK);
+      expect(result.status).toBe('ok');
+      expect(result.services.rabbitmq).toEqual({ status: 'up' });
+    });
+
+    it('returns 503 Service Unavailable when RabbitMQ is unreachable', async () => {
+      const rabbitMq = {
+        isConfigured: jest.fn(() => true),
+        ping: jest.fn().mockResolvedValue(false),
+      };
+      const service = new HealthService(
+        prismaService as unknown as PrismaService,
+        redisService as unknown as RedisService,
+        rabbitMq as never,
+      );
+      const ctrl = new HealthController(service);
+      prismaService.$queryRaw.mockResolvedValue([{ '?column?': 1 }]);
+      redisService.ping.mockResolvedValue('PONG');
+      const { res, statusMock } = createMockResponse();
+
+      const result = await ctrl.check(res);
+
+      expect(statusMock).toHaveBeenCalledWith(HttpStatus.SERVICE_UNAVAILABLE);
+      expect(result.status).toBe('error');
+      expect(result.services.rabbitmq).toEqual({
+        status: 'down',
+        error: 'RabbitMQ unreachable',
+      });
+    });
+
+    it('omits rabbitmq from response when RABBITMQ_URL is not configured', async () => {
+      const rabbitMq = {
+        isConfigured: jest.fn(() => false),
+        ping: jest.fn(),
+      };
+      const service = new HealthService(
+        prismaService as unknown as PrismaService,
+        redisService as unknown as RedisService,
+        rabbitMq as never,
+      );
+      const ctrl = new HealthController(service);
+      prismaService.$queryRaw.mockResolvedValue([{ '?column?': 1 }]);
+      redisService.ping.mockResolvedValue('PONG');
+      const { res, statusMock } = createMockResponse();
+
+      const result = await ctrl.check(res);
+
+      expect(statusMock).toHaveBeenCalledWith(HttpStatus.OK);
+      expect(result.services.rabbitmq).toBeUndefined();
+      expect(rabbitMq.ping).not.toHaveBeenCalled();
+    });
+  });
 });

@@ -1,5 +1,6 @@
 export const REALTIME_NAMESPACE = '/realtime';
 export const REALTIME_BRANCH_ALL_ROOM = 'branch:all';
+export const REALTIME_REDIS_REPORT_CHANNEL = 'realtime:report.status_updated';
 
 export const REALTIME_EVENTS = {
   DELIVERY_CREATED: 'delivery.created',

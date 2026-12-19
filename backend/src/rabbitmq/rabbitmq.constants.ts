@@ -1,0 +1,5 @@
+export const DEFAULT_REPORT_QUEUE = 'report.export.queue';
+export const DEFAULT_REPORT_PREFETCH = 1;
+export const DEFAULT_RABBITMQ_PING_TIMEOUT_MS = 3000;
+export const DEFAULT_RABBITMQ_RECONNECT_BASE_MS = 1000;
+export const DEFAULT_RABBITMQ_RECONNECT_MAX_MS = 10000;

@@ -1,5 +1,6 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { RabbitMqService } from '../rabbitmq/rabbitmq.service';
 import { RedisService } from '../redis/redis.service';
 
 export interface ServiceHealth {
@@ -13,6 +14,7 @@ export interface HealthCheckResponse {
   services: {
     database: ServiceHealth;
     redis: ServiceHealth;
+    rabbitmq?: ServiceHealth;
   };
 }
 
@@ -23,23 +25,35 @@ export class HealthService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly redis: RedisService,
+    @Optional() private readonly rabbitMq?: RabbitMqService,
   ) {}
 
   async check(): Promise<HealthCheckResponse> {
-    const [database, redis] = await Promise.all([
+    const checkRabbitMq = Boolean(this.rabbitMq?.isConfigured());
+    const [database, redis, rabbitmq] = await Promise.all([
       this.checkDatabase(),
       this.checkRedis(),
+      checkRabbitMq ? this.checkRabbitMq() : Promise.resolve(undefined),
     ]);
 
-    const allUp = database.status === 'up' && redis.status === 'up';
+    const services: HealthCheckResponse['services'] = {
+      database,
+      redis,
+    };
+
+    if (rabbitmq) {
+      services.rabbitmq = rabbitmq;
+    }
+
+    const allUp =
+      database.status === 'up' &&
+      redis.status === 'up' &&
+      (!rabbitmq || rabbitmq.status === 'up');
 
     return {
       status: allUp ? 'ok' : 'error',
       timestamp: new Date().toISOString(),
-      services: {
-        database,
-        redis,
-      },
+      services,
     };
   }
 
@@ -65,6 +79,20 @@ export class HealthService {
       const errMsg = error instanceof Error ? error.message : String(error);
       this.logger.error(`Redis health check failed: ${errMsg}`);
       return { status: 'down', error: 'Redis unreachable' };
+    }
+  }
+
+  private async checkRabbitMq(): Promise<ServiceHealth> {
+    try {
+      const isUp = await this.rabbitMq!.ping();
+      if (!isUp) {
+        return { status: 'down', error: 'RabbitMQ unreachable' };
+      }
+      return { status: 'up' };
+    } catch (error) {
+      const errMsg = error instanceof Error ? error.message : String(error);
+      this.logger.error(`RabbitMQ health check failed: ${errMsg}`);
+      return { status: 'down', error: 'RabbitMQ unreachable' };
     }
   }
 }

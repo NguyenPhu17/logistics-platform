@@ -53,6 +53,11 @@ export interface ReportStatusUpdatedEvent {
   updatedAt: string;
 }
 
+export interface ReportStatusUpdatedBusMessage {
+  userId: string;
+  event: ReportStatusUpdatedEvent;
+}
+
 export interface RealtimeSocketData {
   user?: AuthUser;
   authToken?: {
