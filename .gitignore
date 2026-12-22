@@ -6,3 +6,5 @@ dist/
 !.env.prod.example
 *.log
 backend/storage/reports/
+.deploy-history
+.deploy-history.*

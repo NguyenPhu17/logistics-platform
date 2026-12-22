@@ -74,6 +74,7 @@ services:
       start_period: 25s
 
   migrate:
+    image: ${BACKEND_MIGRATOR_IMAGE:-logistics-migrator}:${IMAGE_TAG:-prod}
     build:
       context: ./backend
       target: migrator
@@ -87,7 +88,7 @@ services:
       - internal_net
 
   backend-api:
-    image: logistics-backend:prod
+    image: ${BACKEND_IMAGE:-logistics-backend}:${IMAGE_TAG:-prod}
     build:
       context: ./backend
       target: runtime
@@ -138,7 +139,7 @@ services:
       start_period: 20s
 
   backend-worker:
-    image: logistics-backend:prod
+    image: ${BACKEND_IMAGE:-logistics-backend}:${IMAGE_TAG:-prod}
     restart: unless-stopped
     command: ["node", "dist/src/worker.js"]
     environment:
@@ -169,7 +170,7 @@ services:
       - internal_net
 
   frontend:
-    image: logistics-frontend:prod
+    image: ${FRONTEND_IMAGE:-logistics-frontend}:${IMAGE_TAG:-prod}
     build:
       context: ./frontend
       args:

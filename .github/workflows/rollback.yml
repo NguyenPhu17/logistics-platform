@@ -1,0 +1,160 @@
+name: Rollback
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Image tag to roll back to (e.g. sha-abc1234 or v1.0.0)"
+        required: true
+        type: string
+      reason:
+        description: "Reason for rollback (recorded in deploy history)"
+        required: false
+        default: ""
+        type: string
+
+concurrency:
+  group: cd-rollback
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: read
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  rollback:
+    name: Rollback Production
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      TARGET_TAG: ${{ inputs.image_tag }}
+      ROLLBACK_REASON: ${{ inputs.reason }}
+      REPO: ${{ github.repository }}
+      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+      DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+      DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
+      DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+      DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+      GHCR_USERNAME: ${{ secrets.GHCR_USERNAME }}
+      GHCR_READ_TOKEN: ${{ secrets.GHCR_READ_TOKEN }}
+      FALLBACK_USER: ${{ github.actor }}
+      FALLBACK_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Validate rollback inputs and resolve image names
+        id: meta
+        run: |
+          set -euo pipefail
+          if [[ ! "${TARGET_TAG}" =~ ^[a-zA-Z0-9._-]+$ ]]; then
+            echo "::error::Invalid image_tag format. Allowed characters: letters, digits, '.', '_', '-'."
+            exit 1
+          fi
+
+          REPO_LC="$(printf '%s' "${REPO}" | tr '[:upper:]' '[:lower:]')"
+          PREFIX="${REGISTRY}/${REPO_LC}"
+
+          {
+            echo "backend_image=${PREFIX}/logistics-backend"
+            echo "migrator_image=${PREFIX}/logistics-migrator"
+            echo "frontend_image=${PREFIX}/logistics-frontend"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Verify target image tag exists in GHCR
+        env:
+          BACKEND_IMAGE: ${{ steps.meta.outputs.backend_image }}
+          FRONTEND_IMAGE: ${{ steps.meta.outputs.frontend_image }}
+        run: |
+          set -euo pipefail
+          for image in "${BACKEND_IMAGE}" "${FRONTEND_IMAGE}"; do
+            ref="${image}:${TARGET_TAG}"
+            echo "Checking ${ref}..."
+            if ! docker buildx imagetools inspect "${ref}" > /dev/null 2>&1; then
+              echo "::error::Target image not found in GHCR: ${ref}"
+              exit 1
+            fi
+          done
+          echo "Verified target tag ${TARGET_TAG} exists in GHCR."
+
+      - name: Check deployment configuration
+        id: check
+        run: |
+          set -euo pipefail
+          missing=()
+          [[ -z "${DEPLOY_HOST}" ]] && missing+=("DEPLOY_HOST")
+          [[ -z "${DEPLOY_USER}" ]] && missing+=("DEPLOY_USER")
+          [[ -z "${DEPLOY_SSH_KEY}" ]] && missing+=("DEPLOY_SSH_KEY")
+          [[ -z "${DEPLOY_PATH}" ]] && missing+=("DEPLOY_PATH")
+          if (( ${#missing[@]} > 0 )); then
+            echo "::error::Missing required deployment secrets in production environment: ${missing[*]}"
+            exit 1
+          fi
+
+          PORT="${DEPLOY_PORT:-22}"
+          if [[ ! "${PORT}" =~ ^[0-9]+$ ]]; then
+            echo "::error::Invalid DEPLOY_PORT: ${PORT}"
+            exit 1
+          fi
+
+          if [[ "${DEPLOY_PATH}" == *"'"* || "${DEPLOY_PATH}" == *$'\n'* ]]; then
+            echo "::error::DEPLOY_PATH contains unsupported characters."
+            exit 1
+          fi
+
+          echo "port=${PORT}" >> "${GITHUB_OUTPUT}"
+
+      - name: Configure SSH
+        env:
+          SSH_PORT: ${{ steps.check.outputs.port }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "${DEPLOY_SSH_KEY}" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -p "${SSH_PORT}" -H "${DEPLOY_HOST}" >> ~/.ssh/known_hosts 2>/dev/null || true
+
+      - name: Execute rollback via SSH
+        env:
+          SSH_PORT: ${{ steps.check.outputs.port }}
+          BACKEND_IMAGE: ${{ steps.meta.outputs.backend_image }}
+          MIGRATOR_IMAGE: ${{ steps.meta.outputs.migrator_image }}
+          FRONTEND_IMAGE: ${{ steps.meta.outputs.frontend_image }}
+        run: |
+          set -euo pipefail
+          SSH_OPTS=(-i ~/.ssh/deploy_key -p "${SSH_PORT}" -o StrictHostKeyChecking=accept-new -o BatchMode=yes)
+          REMOTE="${DEPLOY_USER}@${DEPLOY_HOST}"
+          AUTH_USER="${GHCR_USERNAME:-${FALLBACK_USER}}"
+          AUTH_TOKEN="${GHCR_READ_TOKEN:-${FALLBACK_TOKEN}}"
+          if [[ ! "${AUTH_USER}" =~ ^[a-zA-Z0-9._-]+$ ]]; then
+            echo "::error::GHCR username contains unsupported characters."
+            exit 1
+          fi
+          REASON_TEXT="${ROLLBACK_REASON:-manual rollback via GitHub Actions}"
+          REASON_B64="$(printf '%s' "${REASON_TEXT}" | base64 | tr -d '\n')"
+
+          printf '%s' "${AUTH_TOKEN}" \
+            | ssh "${SSH_OPTS[@]}" "${REMOTE}" "docker login '${REGISTRY}' -u '${AUTH_USER}' --password-stdin"
+
+          ssh "${SSH_OPTS[@]}" "${REMOTE}" \
+            "cd '${DEPLOY_PATH}' && BACKEND_IMAGE='${BACKEND_IMAGE}' BACKEND_MIGRATOR_IMAGE='${MIGRATOR_IMAGE}' FRONTEND_IMAGE='${FRONTEND_IMAGE}' bash infra/scripts/rollback.sh '${TARGET_TAG}' --reason-b64 '${REASON_B64}'"
+
+          {
+            echo "### Rollback Succeeded"
+            echo "- Restored tag: \`${TARGET_TAG}\`"
+            echo "- Reason: ${REASON_TEXT}"
+            echo "- Backend: \`${BACKEND_IMAGE}:${TARGET_TAG}\`"
+            echo "- Frontend: \`${FRONTEND_IMAGE}:${TARGET_TAG}\`"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Cleanup SSH key
+        if: always()
+        run: rm -f ~/.ssh/deploy_key

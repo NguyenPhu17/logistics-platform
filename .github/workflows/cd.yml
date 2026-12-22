@@ -1,0 +1,272 @@
+name: CD
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+
+concurrency:
+  group: cd-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  build-and-push:
+    name: Build & Push Docker Images
+    runs-on: ubuntu-latest
+    outputs:
+      image_tag: ${{ steps.meta.outputs.image_tag }}
+      short_sha: ${{ steps.meta.outputs.short_sha }}
+      backend_image: ${{ steps.meta.outputs.backend_image }}
+      migrator_image: ${{ steps.meta.outputs.migrator_image }}
+      frontend_image: ${{ steps.meta.outputs.frontend_image }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Compute image names and tags
+        id: meta
+        env:
+          REPO: ${{ github.repository }}
+          REF: ${{ github.ref }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          REPO_LC="$(printf '%s' "${REPO}" | tr '[:upper:]' '[:lower:]')"
+          SHORT_SHA="$(printf '%s' "${COMMIT_SHA}" | cut -c1-7)"
+          PREFIX="${REGISTRY}/${REPO_LC}"
+
+          BACKEND_IMAGE="${PREFIX}/logistics-backend"
+          MIGRATOR_IMAGE="${PREFIX}/logistics-migrator"
+          FRONTEND_IMAGE="${PREFIX}/logistics-frontend"
+
+          if [[ "${REF_TYPE}" == "tag" ]]; then
+            IMAGE_TAG="${REF_NAME}"
+            EXTRA_TAGS=("sha-${SHORT_SHA}")
+          else
+            IMAGE_TAG="sha-${SHORT_SHA}"
+            EXTRA_TAGS=()
+            if [[ "${REF}" == "refs/heads/main" ]]; then
+              EXTRA_TAGS+=("latest")
+            fi
+          fi
+
+          if [[ ! "${IMAGE_TAG}" =~ ^[a-zA-Z0-9._-]+$ ]]; then
+            echo "::error::Invalid IMAGE_TAG format: ${IMAGE_TAG}"
+            exit 1
+          fi
+
+          build_tags() {
+            local image="$1"
+            printf '%s:%s\n' "${image}" "${IMAGE_TAG}"
+            local extra
+            for extra in "${EXTRA_TAGS[@]}"; do
+              printf '%s:%s\n' "${image}" "${extra}"
+            done
+          }
+
+          {
+            echo "image_tag=${IMAGE_TAG}"
+            echo "short_sha=${SHORT_SHA}"
+            echo "backend_image=${BACKEND_IMAGE}"
+            echo "migrator_image=${MIGRATOR_IMAGE}"
+            echo "frontend_image=${FRONTEND_IMAGE}"
+            echo "backend_tags<<EOF"
+            build_tags "${BACKEND_IMAGE}"
+            echo "EOF"
+            echo "migrator_tags<<EOF"
+            build_tags "${MIGRATOR_IMAGE}"
+            echo "EOF"
+            echo "frontend_tags<<EOF"
+            build_tags "${FRONTEND_IMAGE}"
+            echo "EOF"
+          } >> "${GITHUB_OUTPUT}"
+
+          {
+            echo "### Build Metadata"
+            echo "- Primary tag: \`${IMAGE_TAG}\`"
+            echo "- Commit SHA: \`${SHORT_SHA}\`"
+            echo "- Backend image: \`${BACKEND_IMAGE}:${IMAGE_TAG}\`"
+            echo "- Migrator image: \`${MIGRATOR_IMAGE}:${IMAGE_TAG}\`"
+            echo "- Frontend image: \`${FRONTEND_IMAGE}:${IMAGE_TAG}\`"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push backend runtime image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          target: runtime
+          push: true
+          tags: ${{ steps.meta.outputs.backend_tags }}
+          cache-from: type=gha,scope=cd-backend-runtime
+          cache-to: type=gha,mode=max,scope=cd-backend-runtime
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ steps.meta.outputs.image_tag }}
+
+      - name: Build and push backend migrator image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          target: migrator
+          push: true
+          tags: ${{ steps.meta.outputs.migrator_tags }}
+          cache-from: type=gha,scope=cd-backend-migrator
+          cache-to: type=gha,mode=max,scope=cd-backend-migrator
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ steps.meta.outputs.image_tag }}
+
+      - name: Build and push frontend image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./frontend
+          push: true
+          tags: ${{ steps.meta.outputs.frontend_tags }}
+          build-args: |
+            VITE_API_BASE_URL=${{ vars.VITE_API_BASE_URL || '/api/v1' }}
+            VITE_SOCKET_URL=${{ vars.VITE_SOCKET_URL || '' }}
+          cache-from: type=gha,scope=cd-frontend
+          cache-to: type=gha,mode=max,scope=cd-frontend
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ steps.meta.outputs.image_tag }}
+
+  deploy:
+    name: Deploy to Production
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      packages: read
+    env:
+      IMAGE_TAG: ${{ needs.build-and-push.outputs.image_tag }}
+      BACKEND_IMAGE: ${{ needs.build-and-push.outputs.backend_image }}
+      BACKEND_MIGRATOR_IMAGE: ${{ needs.build-and-push.outputs.migrator_image }}
+      FRONTEND_IMAGE: ${{ needs.build-and-push.outputs.frontend_image }}
+      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+      DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+      DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
+      DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+      DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+      GHCR_USERNAME: ${{ secrets.GHCR_USERNAME }}
+      GHCR_READ_TOKEN: ${{ secrets.GHCR_READ_TOKEN }}
+      FALLBACK_USER: ${{ github.actor }}
+      FALLBACK_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check deployment configuration
+        id: check
+        run: |
+          set -euo pipefail
+          if [[ -z "${DEPLOY_HOST}" ]]; then
+            echo "enabled=false" >> "${GITHUB_OUTPUT}"
+            echo "::notice::DEPLOY_HOST is not configured. Skipping SSH deployment after pushing images for tag ${IMAGE_TAG}."
+            {
+              echo "### Deployment Skipped"
+              echo "Images were built and pushed with tag \`${IMAGE_TAG}\`."
+              echo "Configure \`DEPLOY_HOST\`, \`DEPLOY_USER\`, \`DEPLOY_SSH_KEY\`, and \`DEPLOY_PATH\` in the \`production\` GitHub Environment to enable automated SSH deployment."
+            } >> "${GITHUB_STEP_SUMMARY}"
+            exit 0
+          fi
+
+          missing=()
+          [[ -z "${DEPLOY_USER}" ]] && missing+=("DEPLOY_USER")
+          [[ -z "${DEPLOY_SSH_KEY}" ]] && missing+=("DEPLOY_SSH_KEY")
+          [[ -z "${DEPLOY_PATH}" ]] && missing+=("DEPLOY_PATH")
+          if (( ${#missing[@]} > 0 )); then
+            echo "::error::DEPLOY_HOST is set, but missing required secrets: ${missing[*]}"
+            exit 1
+          fi
+
+          if [[ ! "${IMAGE_TAG}" =~ ^[a-zA-Z0-9._-]+$ ]]; then
+            echo "::error::Invalid IMAGE_TAG: ${IMAGE_TAG}"
+            exit 1
+          fi
+
+          PORT="${DEPLOY_PORT:-22}"
+          if [[ ! "${PORT}" =~ ^[0-9]+$ ]]; then
+            echo "::error::Invalid DEPLOY_PORT: ${PORT}"
+            exit 1
+          fi
+
+          if [[ "${DEPLOY_PATH}" == *"'"* || "${DEPLOY_PATH}" == *$'\n'* ]]; then
+            echo "::error::DEPLOY_PATH contains unsupported characters."
+            exit 1
+          fi
+
+          echo "enabled=true" >> "${GITHUB_OUTPUT}"
+          echo "port=${PORT}" >> "${GITHUB_OUTPUT}"
+
+      - name: Configure SSH
+        if: steps.check.outputs.enabled == 'true'
+        env:
+          SSH_PORT: ${{ steps.check.outputs.port }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "${DEPLOY_SSH_KEY}" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -p "${SSH_PORT}" -H "${DEPLOY_HOST}" >> ~/.ssh/known_hosts 2>/dev/null || true
+
+      - name: Sync infrastructure files and deploy tag via SSH
+        if: steps.check.outputs.enabled == 'true'
+        env:
+          SSH_PORT: ${{ steps.check.outputs.port }}
+        run: |
+          set -euo pipefail
+          SSH_OPTS=(-i ~/.ssh/deploy_key -p "${SSH_PORT}" -o StrictHostKeyChecking=accept-new -o BatchMode=yes)
+          REMOTE="${DEPLOY_USER}@${DEPLOY_HOST}"
+          AUTH_USER="${GHCR_USERNAME:-${FALLBACK_USER}}"
+          AUTH_TOKEN="${GHCR_READ_TOKEN:-${FALLBACK_TOKEN}}"
+          if [[ ! "${AUTH_USER}" =~ ^[a-zA-Z0-9._-]+$ ]]; then
+            echo "::error::GHCR username contains unsupported characters."
+            exit 1
+          fi
+          REASON_B64="$(printf 'cd:%s' "${GITHUB_SHA}" | base64 | tr -d '\n')"
+
+          ssh "${SSH_OPTS[@]}" "${REMOTE}" "mkdir -p -- '${DEPLOY_PATH}/infra/scripts'"
+
+          tar -czf - docker-compose.prod.yml docker-compose.monitoring.yml infra \
+            | ssh "${SSH_OPTS[@]}" "${REMOTE}" "tar -xzf - -C '${DEPLOY_PATH}' && chmod +x '${DEPLOY_PATH}/infra/scripts/'*.sh"
+
+          printf '%s' "${AUTH_TOKEN}" \
+            | ssh "${SSH_OPTS[@]}" "${REMOTE}" "docker login '${REGISTRY}' -u '${AUTH_USER}' --password-stdin"
+
+          ssh "${SSH_OPTS[@]}" "${REMOTE}" \
+            "cd '${DEPLOY_PATH}' && BACKEND_IMAGE='${BACKEND_IMAGE}' BACKEND_MIGRATOR_IMAGE='${BACKEND_MIGRATOR_IMAGE}' FRONTEND_IMAGE='${FRONTEND_IMAGE}' bash infra/scripts/deploy.sh '${IMAGE_TAG}' --reason-b64 '${REASON_B64}'"
+
+          {
+            echo "### Deployment Succeeded"
+            echo "- Deployed tag: \`${IMAGE_TAG}\`"
+            echo "- Backend: \`${BACKEND_IMAGE}:${IMAGE_TAG}\`"
+            echo "- Migrator: \`${BACKEND_MIGRATOR_IMAGE}:${IMAGE_TAG}\`"
+            echo "- Frontend: \`${FRONTEND_IMAGE}:${IMAGE_TAG}\`"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Cleanup SSH key
+        if: always() && steps.check.outputs.enabled == 'true'
+        run: rm -f ~/.ssh/deploy_key
