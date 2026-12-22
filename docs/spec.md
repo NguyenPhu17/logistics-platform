@@ -1,33 +1,33 @@
-# Project: Nền tảng Quản lý Kho Vận Đa chi nhánh & Giao hàng Real-time (Logistics)
+# Project: Multi-Branch Warehouse Management & Real-Time Delivery Platform (Logistics)
 
-## 1. Mục tiêu
+## 1. Objective
 
-Hệ thống web quản lý nhiều chi nhánh kho, theo dõi nhập–xuất–tồn theo từng lô hàng & hạn sử dụng, điều phối đơn giao hàng thời gian thực và xuất báo cáo lớn chạy nền.
+A web platform for managing multiple warehouse branches, tracking stock imports, exports, and balances by batch and expiration date, dispatching delivery orders in real time, and exporting large reports in the background.
 
-## 2. Công nghệ cố định (không tự ý đổi)
+## 2. Fixed Tech Stack (Do Not Change Without Approval)
 
 - Frontend: Web React + TypeScript + Tailwind CSS (Vite)
 - Backend: NestJS (TypeScript)
 - Database: PostgreSQL
 - Cache: Redis
 - Message Broker: RabbitMQ
-- Real-time: WebSocket (Socket.IO) hoặc SSE
-- DevOps (Phase 2): Docker, Docker Compose (hoặc K3s), GitHub Actions, Nginx, Prometheus, Grafana, Node Exporter, cAdvisor
+- Real-time: WebSocket (Socket.IO) or SSE
+- DevOps (Phase 2): Docker, Docker Compose (or K3s), GitHub Actions, Nginx, Prometheus, Grafana, Node Exporter, cAdvisor
 
-## 3. Phạm vi & thứ tự làm
+## 3. Scope & Implementation Order
 
-- Phase 1 (MVP Web - làm trước):
-  - Xác thực & phân quyền cơ bản (Admin, Quản lý kho, Nhân viên điều phối/Giao hàng)
-  - Quản lý Chi nhánh kho, Sản phẩm và Lô hàng (số lô, ngày nhập, hạn sử dụng, số lượng tồn)
-  - Nhập–xuất kho theo lô với DB transaction / locking chống âm kho
-  - State machine giao hàng (`PENDING -> PICKING -> SHIPPING -> DELIVERED / FAILED`) + cập nhật real-time
-  - Xuất báo cáo Excel/PDF lớn qua background queue (RabbitMQ worker)
-- Phase 2 (Hạ tầng & vận hành - làm ngay sau khi Phase 1 chạy ổn end-to-end):
-  - Đóng gói multi-stage Dockerfile, mạng nội bộ tách biệt, Nginx reverse proxy
-  - Monitoring: Prometheus, Grafana, Node Exporter, cAdvisor (CPU/RAM container, queue backlog, tỷ lệ lỗi API)
-  - GitHub Actions build/tag/deploy/rollback theo image tag
+- Phase 1 (Web MVP - build first):
+  - Basic authentication & role-based authorization (Admin, Warehouse Manager, Dispatcher/Delivery Staff)
+  - Warehouse Branch, Product, and Batch management (batch number, import date, expiration date, stock quantity)
+  - Batch-based stock import/export with DB transactions / row locking to prevent negative stock
+  - Delivery state machine (`PENDING -> PICKING -> SHIPPING -> DELIVERED / FAILED`) + real-time updates
+  - Large Excel/PDF report exports via background queue (RabbitMQ worker)
+- Phase 2 (Infrastructure & Operations - build right after Phase 1 runs stably end-to-end):
+  - Multi-stage Dockerfile packaging, isolated internal network, Nginx reverse proxy
+  - Monitoring: Prometheus, Grafana, Node Exporter, cAdvisor (container CPU/RAM, queue backlog, API error rate)
+  - GitHub Actions build/tag/deploy/rollback by image tag
 
-## 4. Không làm (Out of scope)
+## 4. Out of Scope
 
-- App mobile (iOS/Android/React Native)
-- Thanh toán, tích hợp hãng vận chuyển bên thứ 3
+- Mobile apps (iOS/Android/React Native)
+- Payments and third-party shipping carrier integrations

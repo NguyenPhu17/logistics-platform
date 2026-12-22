@@ -1,14 +1,14 @@
-# Phase 1 — Hướng dẫn chạy & Báo cáo Kiểm thử End-to-End (E2E)
+# Phase 1 — Dev Runbook & End-to-End (E2E) Test Report
 
-Tài liệu này ghi nhận quy trình khởi động môi trường dev đầy đủ cho **Phase 1** và kết quả kiểm thử E2E sau khi hoàn thành **Task 13** (Trang Báo cáo Frontend & Tích hợp Real-time `report.status_updated`).
+This document records the full **Phase 1** local development startup procedure and the E2E verification results after completing **Task 13** (Frontend Reports Page & Real-Time `report.status_updated` Integration).
 
-> **Lưu ý:** Không thay đổi `docs/spec.md` và không thay đổi các Prisma migration đã áp dụng.
+> **Note:** Do not modify `docs/spec.md` and do not modify already-applied Prisma migrations.
 
 ---
 
-## 1. Khởi động môi trường Dev đầy đủ (Phase 1)
+## 1. Starting the Full Dev Environment (Phase 1)
 
-1. **Hạ tầng (PostgreSQL, Redis, RabbitMQ)**:
+1. **Infrastructure (PostgreSQL, Redis, RabbitMQ)**:
    ```bash
    docker compose -f docker-compose.yml --profile queue up -d postgres redis rabbitmq
    ```
@@ -17,63 +17,63 @@ Tài liệu này ghi nhận quy trình khởi động môi trường dev đầy 
    ```bash
    cd backend && npm run start:dev
    ```
-   *(Hoặc sau khi build: `node dist/src/main.js` — lưu ý script `start:prod` trong `backend/package.json` hiện trỏ tới `dist/main` trong khi NestJS xuất ra `dist/src/main.js`.)*
+   *(Or after building: `node dist/src/main.js` — note that the `start:prod` script in `backend/package.json` currently points to `dist/main` whereas NestJS outputs `dist/src/main.js`.)*
 
-3. **Backend Report Worker (Consumer `report.export.queue`)**:
+3. **Backend Report Worker (`report.export.queue` consumer)**:
    ```bash
    cd backend && npm run build && npm run start:worker
    ```
-   *(Hoặc chế độ dev: `cd backend && npm run start:worker:dev`.)*
+   *(Or dev mode: `cd backend && npm run start:worker:dev`.)*
 
 4. **Frontend Vite Dev Server (`http://localhost:5173`)**:
    ```bash
    cd frontend && npm run dev
    ```
 
-5. **Kiểm tra sức khỏe dịch vụ**:
+5. **Service Health Check**:
    ```bash
    curl http://localhost:3000/api/v1/health
    ```
-   Kỳ vọng trả về HTTP `200` với `database`, `redis`, `rabbitmq` đều `status: "up"`.
+   Expected response: HTTP `200` with `database`, `redis`, and `rabbitmq` all reporting `status: "up"`.
 
 ---
 
-## 2. Lỗi tích hợp phát hiện & đã khắc phục trong quá trình E2E
+## 2. Integration Issue Found & Fixed During E2E
 
-| Vấn đề | Nguyên nhân | Cách khắc phục |
+| Issue | Root Cause | Resolution |
 | :--- | :--- | :--- |
-| Trình duyệt không đọc được tên file từ header `Content-Disposition` khi tải báo cáo cross-origin (`http://localhost:5173` → `http://localhost:3000`) | `app.enableCors(...)` trong `backend/src/main.ts` chưa khai báo `exposedHeaders: ['Content-Disposition']` | Bổ sung `exposedHeaders: ['Content-Disposition']` vào `app.enableCors(...)` trong `backend/src/main.ts`. Đã kiểm chứng lại qua CORS preflight (`OPTIONS`) và `GET /api/v1/reports/:id/download`. |
+| Browser could not read the filename from the `Content-Disposition` header when downloading reports cross-origin (`http://localhost:5173` → `http://localhost:3000`) | `app.enableCors(...)` in `backend/src/main.ts` did not declare `exposedHeaders: ['Content-Disposition']` | Added `exposedHeaders: ['Content-Disposition']` to `app.enableCors(...)` in `backend/src/main.ts`. Re-verified via CORS preflight (`OPTIONS`) and `GET /api/v1/reports/:id/download`. |
 
-*Ghi chú khác (không sửa trong phạm vi Task 13):* `backend/package.json` có `"start:prod": "node dist/main"`, trong khi output build thực tế là `backend/dist/src/main.js`. Nên đồng bộ ở Task 14 (đóng gói Docker/production).
+*Additional note (out of scope for Task 13):* `backend/package.json` defines `"start:prod": "node dist/main"`, while the actual compiled entry point is `backend/dist/src/main.js`. Align this in Task 14 (Docker/production packaging).
 
 ---
 
-## 3. Kết quả kiểm thử E2E Phase 1
+## 3. Phase 1 E2E Test Results
 
-### 3.1. Kiểm thử tích hợp API, Socket.IO, RabbitMQ, File XLSX/PDF & CORS
+### 3.1. API, Socket.IO, RabbitMQ, XLSX/PDF File & CORS Integration Tests
 
-Ngày chạy: `2026-12-19` — Toàn bộ **6/6** nhóm kiểm thử đều **PASS**:
+Execution date: `2026-12-19` — All **6/6** test suites **PASSED**:
 
-| # | Kịch bản | Nội dung kiểm chứng | Kết quả |
+| # | Scenario | Verification Details | Result |
 | :---: | :--- | :--- | :---: |
-| 0 | **Health Check** | `GET /api/v1/health` xác nhận `database`, `redis`, `rabbitmq` đều `up` | **PASS** |
-| 1 | **Auth & RBAC** | Đăng nhập `ADMIN`, `WAREHOUSE_MANAGER` (HN & HCM), `DISPATCHER` (HN); `GET /auth/me`; `POST /auth/refresh`; `POST /auth/logout` đưa token vào Redis blacklist (`GET /auth/me` trả `401`); `DISPATCHER` bị chặn `403` trên `/users` và `POST /reports`; `WAREHOUSE_MANAGER` HN bị chặn `403` khi truy cập dữ liệu chi nhánh HCM | **PASS** |
-| 2 | **Chi nhánh & Sản phẩm** | Tạo/sửa/lọc chi nhánh và sản phẩm; tạo trùng `code` hoặc `sku` trả `409 Conflict` | **PASS** |
-| 3 | **Tồn kho, FEFO & Sổ cái** | Nhập 2 lô khác hạn sử dụng (30 + 40 = 70) → `GET /inventory/summary` = 70 → xuất FEFO 35 (trừ đúng lô hết hạn trước 30 + lô sau 5) → thử xuất vượt tồn (100) bị từ chối chống âm kho → điều chỉnh kiểm kê +5 → đối chiếu tổng `quantityDelta` trong `stock_movements` = 40 khớp tuyệt đối với `quantityOnHand` | **PASS** |
-| 4 | **Đơn giao hàng & Real-time** | Kết nối 4 Socket.IO client (`ADMIN`, `WAREHOUSE_MANAGER` HN, `DISPATCHER` HN, `WAREHOUSE_MANAGER` HCM); tạo đơn HN giữ chỗ tồn (`quantityReserved = 10`) → HN & ADMIN nhận `delivery.created`, HCM **không** nhận; gán nhân viên; chuyển `PENDING → PICKING → SHIPPING → DELIVERED` → HN nhận đủ 3 sự kiện `delivery.status_updated`, HCM **không** nhận; chuyển sai `DELIVERED → SHIPPING` trả `409 Conflict`; nhánh `PENDING → FAILED` giải phóng giữ chỗ; nhánh `SHIPPING → FAILED` (`restock: true`) hoàn tồn về kho; số dư cuối cùng `onHand = 30, reserved = 0` | **PASS** |
-| 5 | **Xuất báo cáo nền (RabbitMQ)** | Gửi 5 yêu cầu (`INVENTORY_SUMMARY` XLSX/PDF, `STOCK_MOVEMENTS` XLSX, `DELIVERY_ORDERS` PDF, `EXPIRING_BATCHES` XLSX) bằng `ADMIN` và `WAREHOUSE_MANAGER` → nhận `202 Accepted` (`PENDING`) → nhận `report.status_updated` (`COMPLETED`) qua Socket.IO → tải file kèm `Origin: http://localhost:5173` thấy `Access-Control-Expose-Headers: Content-Disposition` và header `Content-Disposition` hợp lệ → parse `.xlsx` bằng ExcelJS đọc được sheet/row, file `.pdf` có chữ ký `%PDF-` hợp lệ → `WAREHOUSE_MANAGER` tải job của `ADMIN` bị chặn `403` | **PASS** |
+| 0 | **Health Check** | `GET /api/v1/health` confirmed `database`, `redis`, and `rabbitmq` are all `up` | **PASS** |
+| 1 | **Auth & RBAC** | Logged in as `ADMIN`, `WAREHOUSE_MANAGER` (HN & HCM), and `DISPATCHER` (HN); verified `GET /auth/me`, `POST /auth/refresh`, and `POST /auth/logout` blacklisting tokens in Redis (`GET /auth/me` returned `401`); `DISPATCHER` blocked with `403` on `/users` and `POST /reports`; HN `WAREHOUSE_MANAGER` blocked with `403` when accessing HCM branch data | **PASS** |
+| 2 | **Branches & Products** | Created, updated, and filtered branches and products; duplicate `code` or `sku` returned `409 Conflict` | **PASS** |
+| 3 | **Inventory, FEFO & Ledger** | Imported 2 batches with different expiration dates (30 + 40 = 70) → `GET /inventory/summary` = 70 → FEFO export of 35 (deducted 30 from earliest-expiring batch + 5 from next batch) → over-export attempt (100) rejected to prevent negative stock → stock adjustment of +5 → sum of `quantityDelta` in `stock_movements` = 40 matched `quantityOnHand` exactly | **PASS** |
+| 4 | **Delivery Orders & Real-Time** | Connected 4 Socket.IO clients (`ADMIN`, HN `WAREHOUSE_MANAGER`, HN `DISPATCHER`, HCM `WAREHOUSE_MANAGER`); created HN order reserving stock (`quantityReserved = 10`) → HN & ADMIN received `delivery.created`, HCM did **not**; assigned dispatcher; transitioned `PENDING → PICKING → SHIPPING → DELIVERED` → HN received all 3 `delivery.status_updated` events, HCM did **not**; invalid transition `DELIVERED → SHIPPING` returned `409 Conflict`; `PENDING → FAILED` released reservation; `SHIPPING → FAILED` (`restock: true`) restocked inventory; final balance `onHand = 30, reserved = 0` | **PASS** |
+| 5 | **Background Report Exports (RabbitMQ)** | Submitted 5 jobs (`INVENTORY_SUMMARY` XLSX/PDF, `STOCK_MOVEMENTS` XLSX, `DELIVERY_ORDERS` PDF, `EXPIRING_BATCHES` XLSX) as `ADMIN` and `WAREHOUSE_MANAGER` → received `202 Accepted` (`PENDING`) → received `report.status_updated` (`COMPLETED`) via Socket.IO → downloaded files with `Origin: http://localhost:5173` confirming `Access-Control-Expose-Headers: Content-Disposition` and valid `Content-Disposition` header → parsed `.xlsx` with ExcelJS confirming sheets/rows and verified `%PDF-` signature for `.pdf` → `WAREHOUSE_MANAGER` attempting to download `ADMIN`'s job was blocked with `403` | **PASS** |
 
-### 3.2. Kiểm thử Preflight CORS & Frontend Dev Server
+### 3.2. CORS Preflight & Frontend Dev Server Checks
 
-- `OPTIONS /api/v1/reports/:id/download` với `Origin: http://localhost:5173` → HTTP `204`, `Access-Control-Allow-Origin: http://localhost:5173`, `Access-Control-Allow-Credentials: true`, `Access-Control-Expose-Headers: Content-Disposition`.
+- `OPTIONS /api/v1/reports/:id/download` with `Origin: http://localhost:5173` → HTTP `204`, `Access-Control-Allow-Origin: http://localhost:5173`, `Access-Control-Allow-Credentials: true`, `Access-Control-Expose-Headers: Content-Disposition`.
 - `GET http://localhost:5173/` → HTTP `200`, `text/html`.
 
-### 3.3. Danh sách kiểm tra thủ công trên trình duyệt (`/reports`)
+### 3.3. Manual Browser Verification Checklist (`/reports`)
 
-Do mật khẩu seed không được chia sẻ ra công cụ ngoài, khi mở `http://localhost:5173` trên trình duyệt nên xác nhận nhanh các điểm giao diện sau:
+Because seed passwords are not shared with external tools, verify the following UI behaviors manually at `http://localhost:5173`:
 
-1. Đăng nhập `DISPATCHER`: không thấy mục **Báo cáo** trên Sidebar; vào trực tiếp `/reports` bị chặn theo `ProtectedRoute`.
-2. Đăng nhập `WAREHOUSE_MANAGER`: mục Chi nhánh trong form tạo báo cáo bị khóa cố định theo chi nhánh trực thuộc; chỉ thấy các job của mình.
-3. Đăng nhập `ADMIN`: chọn được "Tất cả chi nhánh" hoặc từng chi nhánh; thấy cột **Người yêu cầu** và toàn bộ job trong hệ thống.
-4. Đổi loại báo cáo giữa `INVENTORY_SUMMARY`, `STOCK_MOVEMENTS`, `DELIVERY_ORDERS`, `EXPIRING_BATCHES`: form tự hiển thị đúng nhóm bộ lọc tương ứng.
-5. Tạo báo cáo `.xlsx` và `.pdf`: nhận toast `202 Accepted`, dòng job tự đổi `PENDING → PROCESSING → COMPLETED` không cần F5, toast xanh khi hoàn tất kèm tên file và số dòng, nút **Tải xuống** tải về đúng tên file từ `Content-Disposition`.
+1. Sign in as `DISPATCHER`: the **Reports** menu item is hidden in the Sidebar; navigating directly to `/reports` is blocked by `ProtectedRoute`.
+2. Sign in as `WAREHOUSE_MANAGER`: the Branch field in the report request form is locked to the user's assigned branch; only the user's own jobs are listed.
+3. Sign in as `ADMIN`: can choose "All branches" or a specific branch; sees the **Requested By** column and all jobs system-wide.
+4. Switch report types between `INVENTORY_SUMMARY`, `STOCK_MOVEMENTS`, `DELIVERY_ORDERS`, and `EXPIRING_BATCHES`: the form dynamically displays the matching filter inputs.
+5. Generate `.xlsx` and `.pdf` reports: receives a `202 Accepted` toast, the job row updates live `PENDING → PROCESSING → COMPLETED` without refreshing the page, a success toast appears with filename and row count, and clicking **Download** saves the file using the filename from `Content-Disposition`.
