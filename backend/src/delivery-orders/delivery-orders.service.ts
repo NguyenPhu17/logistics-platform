@@ -22,12 +22,14 @@ import {
 import {
   DeliveryOrderDetail,
   DeliveryOrderSummary,
+  DeliveryOrderUserSummary,
   DeliveryStatusHistoryItem,
   LockedDeliveryOrderRow,
   PaginatedResponse,
 } from './delivery-orders.types';
 import { AssignDeliveryOrderDto } from './dto/assign-delivery-order.dto';
 import { CreateDeliveryOrderDto } from './dto/create-delivery-order.dto';
+import { QueryDeliveryAssigneesDto } from './dto/query-delivery-assignees.dto';
 import { QueryDeliveryOrdersDto } from './dto/query-delivery-orders.dto';
 import { UpdateDeliveryOrderStatusDto } from './dto/update-delivery-order-status.dto';
 
@@ -163,6 +165,26 @@ export class DeliveryOrdersService {
       page,
       limit,
     };
+  }
+
+  async listAssignees(
+    query: QueryDeliveryAssigneesDto,
+    currentUser: AuthUser,
+  ): Promise<DeliveryOrderUserSummary[]> {
+    const effectiveBranchId = this.resolveScopedBranchId(currentUser, query.branchId);
+
+    const where: Prisma.UserWhereInput = {
+      isActive: true,
+    };
+    if (effectiveBranchId) {
+      where.branchId = effectiveBranchId;
+    }
+
+    return this.prisma.user.findMany({
+      where,
+      select: USER_SUMMARY_SELECT,
+      orderBy: { fullName: 'asc' },
+    });
   }
 
   async findById(id: string, currentUser: AuthUser): Promise<DeliveryOrderDetail> {

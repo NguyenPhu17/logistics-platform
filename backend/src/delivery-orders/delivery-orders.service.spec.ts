@@ -18,6 +18,7 @@ import { DeliveryOrdersController } from './delivery-orders.controller';
 import { DeliveryOrdersService } from './delivery-orders.service';
 import { AssignDeliveryOrderDto } from './dto/assign-delivery-order.dto';
 import { CreateDeliveryOrderDto } from './dto/create-delivery-order.dto';
+import { QueryDeliveryAssigneesDto } from './dto/query-delivery-assignees.dto';
 import { UpdateDeliveryOrderStatusDto } from './dto/update-delivery-order-status.dto';
 
 const BRANCH_HN_ID = '11111111-1111-1111-1111-111111111111';
@@ -227,6 +228,7 @@ describe('DeliveryOrdersService', () => {
   let prisma: {
     deliveryOrder: { findMany: jest.Mock; count: jest.Mock; findUnique: jest.Mock };
     deliveryStatusHistory: { findMany: jest.Mock };
+    user: { findMany: jest.Mock };
     $transaction: jest.Mock;
   };
 
@@ -566,6 +568,28 @@ describe('DeliveryOrdersService', () => {
           return Promise.resolve(list);
         }),
       },
+      user: {
+        findMany: jest.fn(({ where }) => {
+          const list = Array.from(users.values())
+            .filter((u) => {
+              if (where?.isActive !== undefined && u.isActive !== where.isActive) {
+                return false;
+              }
+              if (where?.branchId !== undefined && u.branchId !== where.branchId) {
+                return false;
+              }
+              return true;
+            })
+            .sort((a, b) => a.fullName.localeCompare(b.fullName))
+            .map((u) => ({
+              id: u.id,
+              fullName: u.fullName,
+              email: u.email,
+              role: u.role,
+            }));
+          return Promise.resolve(list);
+        }),
+      },
       $transaction: jest.fn((callback: (client: typeof tx) => Promise<unknown>) => {
         const next = txChain.then(() => callback(tx));
         txChain = next.catch(() => undefined);
@@ -649,6 +673,71 @@ describe('DeliveryOrdersService', () => {
       expect(prisma.deliveryOrder.findMany).toHaveBeenCalledWith(
         expect.objectContaining({ where: {} }),
       );
+    });
+  });
+
+  describe('listAssignees', () => {
+    it('returns active users for ADMIN across all branches or filtered by query.branchId', async () => {
+      const allActive = await service.listAssignees({}, ADMIN_USER);
+      expect(prisma.user.findMany).toHaveBeenCalledWith({
+        where: { isActive: true },
+        select: { id: true, fullName: true, email: true, role: true },
+        orderBy: { fullName: 'asc' },
+      });
+      expect(allActive.map((u) => u.id)).toEqual(
+        expect.arrayContaining([ADMIN_USER.id, MANAGER_HN.id, DISPATCHER_HN_ID, DISPATCHER_HCM_ID]),
+      );
+
+      prisma.user.findMany.mockClear();
+      const hnOnly = await service.listAssignees({ branchId: BRANCH_HN_ID }, ADMIN_USER);
+      expect(prisma.user.findMany).toHaveBeenCalledWith({
+        where: { isActive: true, branchId: BRANCH_HN_ID },
+        select: { id: true, fullName: true, email: true, role: true },
+        orderBy: { fullName: 'asc' },
+      });
+      expect(hnOnly.map((u) => u.id)).toEqual([DISPATCHER_HN_ID, MANAGER_HN.id]);
+      for (const user of hnOnly) {
+        expect(Object.keys(user).sort()).toEqual(['email', 'fullName', 'id', 'role']);
+      }
+    });
+
+    it('returns only active users in WAREHOUSE_MANAGER own branch (including when matching branchId is passed)', async () => {
+      users.set('00000000-0000-0000-0000-000000000099', {
+        id: '00000000-0000-0000-0000-000000000099',
+        fullName: 'Inactive HN User',
+        email: 'inactive.hn@logistics.local',
+        role: UserRole.DISPATCHER,
+        branchId: BRANCH_HN_ID,
+        isActive: false,
+      });
+
+      const resultWithoutQuery = await service.listAssignees({}, MANAGER_HN);
+      expect(prisma.user.findMany).toHaveBeenCalledWith({
+        where: { isActive: true, branchId: BRANCH_HN_ID },
+        select: { id: true, fullName: true, email: true, role: true },
+        orderBy: { fullName: 'asc' },
+      });
+      expect(resultWithoutQuery.map((u) => u.id)).toEqual([DISPATCHER_HN_ID, MANAGER_HN.id]);
+
+      const resultWithMatchingQuery = await service.listAssignees(
+        { branchId: BRANCH_HN_ID },
+        MANAGER_HN,
+      );
+      expect(resultWithMatchingQuery.map((u) => u.id)).toEqual([DISPATCHER_HN_ID, MANAGER_HN.id]);
+    });
+
+    it('rejects WAREHOUSE_MANAGER querying another branch with 403 Forbidden', async () => {
+      await expect(
+        service.listAssignees({ branchId: BRANCH_HCM_ID }, MANAGER_HN),
+      ).rejects.toThrow(ForbiddenException);
+      expect(prisma.user.findMany).not.toHaveBeenCalled();
+    });
+
+    it('rejects WAREHOUSE_MANAGER without branch assignment with 403 Forbidden', async () => {
+      await expect(service.listAssignees({}, MANAGER_NO_BRANCH)).rejects.toThrow(
+        ForbiddenException,
+      );
+      expect(prisma.user.findMany).not.toHaveBeenCalled();
     });
   });
 
@@ -1366,13 +1455,17 @@ describe('DeliveryOrdersService', () => {
     const rolesGuard = new RolesGuard(reflector);
     const branchScopeGuard = new BranchScopeGuard(reflector);
 
-    it('restricts assign endpoint to ADMIN and WAREHOUSE_MANAGER', () => {
-      const assignHandler = DeliveryOrdersController.prototype.assign;
-      expect(rolesGuard.canActivate(createMockContext(DeliveryOrdersController, assignHandler, ADMIN_USER))).toBe(true);
-      expect(rolesGuard.canActivate(createMockContext(DeliveryOrdersController, assignHandler, MANAGER_HN))).toBe(true);
-      expect(() =>
-        rolesGuard.canActivate(createMockContext(DeliveryOrdersController, assignHandler, DISPATCHER_HN)),
-      ).toThrow(ForbiddenException);
+    it('restricts assign and listAssignees endpoints to ADMIN and WAREHOUSE_MANAGER', () => {
+      for (const handler of [
+        DeliveryOrdersController.prototype.assign,
+        DeliveryOrdersController.prototype.listAssignees,
+      ]) {
+        expect(rolesGuard.canActivate(createMockContext(DeliveryOrdersController, handler, ADMIN_USER))).toBe(true);
+        expect(rolesGuard.canActivate(createMockContext(DeliveryOrdersController, handler, MANAGER_HN))).toBe(true);
+        expect(() =>
+          rolesGuard.canActivate(createMockContext(DeliveryOrdersController, handler, DISPATCHER_HN)),
+        ).toThrow(ForbiddenException);
+      }
     });
 
     it('allows ADMIN, WAREHOUSE_MANAGER, DISPATCHER on create and updateStatus', () => {
@@ -1386,10 +1479,18 @@ describe('DeliveryOrdersService', () => {
       }
     });
 
-    it('enforces BranchScopeGuard on GET /delivery-orders and POST /delivery-orders', () => {
+    it('enforces BranchScopeGuard on GET /delivery-orders, GET /delivery-orders/assignees and POST /delivery-orders', () => {
       expect(() =>
         branchScopeGuard.canActivate(
           createMockContext(DeliveryOrdersController, DeliveryOrdersController.prototype.findAll, DISPATCHER_HN, {
+            query: { branchId: BRANCH_HCM_ID },
+          }),
+        ),
+      ).toThrow(ForbiddenException);
+
+      expect(() =>
+        branchScopeGuard.canActivate(
+          createMockContext(DeliveryOrdersController, DeliveryOrdersController.prototype.listAssignees, MANAGER_HN, {
             query: { branchId: BRANCH_HCM_ID },
           }),
         ),
@@ -1428,6 +1529,9 @@ describe('DeliveryOrdersService', () => {
 
       const badStatus = plainToInstance(UpdateDeliveryOrderStatusDto, { status: 'UNKNOWN', version: 0 });
       expect((await validate(badStatus)).length).toBeGreaterThan(0);
+
+      const badAssigneesQuery = plainToInstance(QueryDeliveryAssigneesDto, { branchId: 'invalid' });
+      expect((await validate(badAssigneesQuery)).length).toBeGreaterThan(0);
     });
   });
 });

@@ -22,11 +22,13 @@ import { DeliveryOrdersService } from './delivery-orders.service';
 import {
   DeliveryOrderDetail,
   DeliveryOrderSummary,
+  DeliveryOrderUserSummary,
   DeliveryStatusHistoryItem,
   PaginatedResponse,
 } from './delivery-orders.types';
 import { AssignDeliveryOrderDto } from './dto/assign-delivery-order.dto';
 import { CreateDeliveryOrderDto } from './dto/create-delivery-order.dto';
+import { QueryDeliveryAssigneesDto } from './dto/query-delivery-assignees.dto';
 import { QueryDeliveryOrdersDto } from './dto/query-delivery-orders.dto';
 import { UpdateDeliveryOrderStatusDto } from './dto/update-delivery-order-status.dto';
 
@@ -42,6 +44,16 @@ export class DeliveryOrdersController {
     @CurrentUser() currentUser: AuthUser,
   ): Promise<PaginatedResponse<DeliveryOrderSummary>> {
     return this.deliveryOrdersService.findAll(query, currentUser);
+  }
+
+  @Get('assignees')
+  @Roles(UserRole.ADMIN, UserRole.WAREHOUSE_MANAGER)
+  @BranchScope({ source: 'query', field: 'branchId' })
+  listAssignees(
+    @Query() query: QueryDeliveryAssigneesDto,
+    @CurrentUser() currentUser: AuthUser,
+  ): Promise<DeliveryOrderUserSummary[]> {
+    return this.deliveryOrdersService.listAssignees(query, currentUser);
   }
 
   @Get(':id')

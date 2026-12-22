@@ -18,7 +18,6 @@ import {
   deliveryOrdersApi,
   getApiErrorMessage,
   getApiErrorStatus,
-  usersApi,
 } from '../../api';
 import {
   DELIVERY_STATUS_META,
@@ -38,7 +37,6 @@ import type {
   DeliveryOrderDetail,
   DeliveryOrderUserSummary,
   DeliveryStatus,
-  UserItem,
 } from '../../types';
 import { DeliveryStatusBadge } from './DeliveryStatusBadge';
 
@@ -62,7 +60,6 @@ export function DeliveryOrderDetailModal({
   onClose,
   onOrderUpdated,
 }: DeliveryOrderDetailModalProps) {
-  const isAdmin = currentUser?.role === 'ADMIN';
   const canAssign =
     currentUser?.role === 'ADMIN' || currentUser?.role === 'WAREHOUSE_MANAGER';
   const canUpdateStatus =
@@ -75,13 +72,11 @@ export function DeliveryOrderDetailModal({
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  const [adminUsers, setAdminUsers] = useState<UserItem[]>([]);
+  const [assignees, setAssignees] = useState<DeliveryOrderUserSummary[]>([]);
   const [isLoadingUsers, setIsLoadingUsers] = useState(false);
   const [usersLoadError, setUsersLoadError] = useState<string | null>(null);
 
   const [selectedAssigneeId, setSelectedAssigneeId] = useState('');
-  const [manualAssigneeUuid, setManualAssigneeUuid] = useState('');
-  const [useManualUuid, setUseManualUuid] = useState(false);
   const [isAssigning, setIsAssigning] = useState(false);
   const [assignError, setAssignError] = useState<string | null>(null);
   const [assignSuccess, setAssignSuccess] = useState<string | null>(null);
@@ -135,9 +130,7 @@ export function DeliveryOrderDetailModal({
       setFailedReason('');
       setRestock(true);
       setSelectedAssigneeId('');
-      setManualAssigneeUuid('');
-      setUseManualUuid(false);
-      setAdminUsers([]);
+      setAssignees([]);
       setUsersLoadError(null);
       return;
     }
@@ -150,8 +143,6 @@ export function DeliveryOrderDetailModal({
     setStatusNote('');
     setFailedReason('');
     setRestock(true);
-    setManualAssigneeUuid('');
-    setUseManualUuid(false);
 
     void fetchOrderDetail(orderId, false);
   }, [orderId, fetchOrderDetail]);
@@ -185,9 +176,9 @@ export function DeliveryOrderDetailModal({
     }
   }, [order, activeTargetStatus]);
 
-  // Load branch users ONLY when role is ADMIN (WAREHOUSE_MANAGER gets 403 on GET /users)
+  // Load active branch assignees for ADMIN and WAREHOUSE_MANAGER
   useEffect(() => {
-    if (!orderId || !isAdmin || !order?.branchId) {
+    if (!orderId || !canAssign || !order?.branchId) {
       return;
     }
 
@@ -195,15 +186,11 @@ export function DeliveryOrderDetailModal({
     setIsLoadingUsers(true);
     setUsersLoadError(null);
 
-    usersApi
-      .listUsers({
-        branchId: order.branchId,
-        isActive: true,
-        limit: 100,
-      })
-      .then((res) => {
+    deliveryOrdersApi
+      .listAssignees(order.branchId)
+      .then((list) => {
         if (!cancelled) {
-          setAdminUsers(res.data);
+          setAssignees(list);
         }
       })
       .catch((error) => {
@@ -222,7 +209,7 @@ export function DeliveryOrderDetailModal({
     return () => {
       cancelled = true;
     };
-  }, [orderId, isAdmin, order?.branchId]);
+  }, [orderId, canAssign, order?.branchId]);
 
   useEffect(() => {
     if (!orderId) {
@@ -240,26 +227,13 @@ export function DeliveryOrderDetailModal({
   const assigneeOptions = useMemo<DeliveryOrderUserSummary[]>(() => {
     const map = new Map<string, DeliveryOrderUserSummary>();
 
-    if (isAdmin) {
-      for (const u of adminUsers) {
-        map.set(u.id, {
-          id: u.id,
-          fullName: u.fullName,
-          email: u.email,
-          role: u.role,
-        });
-      }
-    } else {
-      for (const u of knownBranchUsers) {
-        map.set(u.id, u);
-      }
+    const sourceList = usersLoadError ? knownBranchUsers : assignees;
+    for (const u of sourceList) {
+      map.set(u.id, u);
     }
 
     if (order?.assignee && !map.has(order.assignee.id)) {
       map.set(order.assignee.id, order.assignee);
-    }
-    if (order?.creator && !map.has(order.creator.id)) {
-      map.set(order.creator.id, order.creator);
     }
     if (
       currentUser &&
@@ -275,7 +249,7 @@ export function DeliveryOrderDetailModal({
     }
 
     return Array.from(map.values()).sort((a, b) => a.fullName.localeCompare(b.fullName, 'vi'));
-  }, [isAdmin, adminUsers, knownBranchUsers, order?.assignee, order?.creator, order?.branchId, currentUser]);
+  }, [assignees, usersLoadError, knownBranchUsers, order?.assignee, order?.branchId, currentUser]);
 
   if (!orderId) {
     return null;
@@ -295,9 +269,9 @@ export function DeliveryOrderDetailModal({
       return;
     }
 
-    const targetUserId = useManualUuid ? manualAssigneeUuid.trim() : selectedAssigneeId.trim();
+    const targetUserId = selectedAssigneeId.trim();
     if (!targetUserId) {
-      setAssignError('Vui lòng chọn hoặc nhập UUID nhân viên phụ trách.');
+      setAssignError('Vui lòng chọn nhân viên phụ trách.');
       return;
     }
     if (!UUID_REGEX.test(targetUserId)) {
@@ -315,8 +289,6 @@ export function DeliveryOrderDetailModal({
       });
       setOrder(updated);
       setSelectedAssigneeId(updated.assignedTo ?? '');
-      setManualAssigneeUuid('');
-      setUseManualUuid(false);
       setAssignSuccess(
         updated.assignee
           ? `Đã gán đơn cho ${updated.assignee.fullName}.`
@@ -352,7 +324,6 @@ export function DeliveryOrderDetailModal({
       });
       setOrder(updated);
       setSelectedAssigneeId(updated.assignedTo ?? '');
-      setUseManualUuid(false);
       setAssignSuccess(`Đã tự gán đơn cho ${currentUser.fullName}.`);
       onOrderUpdated(updated);
     } catch (error) {
@@ -809,13 +780,6 @@ export function DeliveryOrderDetailModal({
                     )}
                   </div>
 
-                  {!isAdmin && (
-                    <p className="mt-1.5 text-[11px] text-slate-500">
-                      Chọn nhanh từ danh sách nhân viên đã xuất hiện trên các đơn thuộc chi nhánh, tự
-                      gán cho chính mình, hoặc nhập UUID nhân viên trực tiếp.
-                    </p>
-                  )}
-
                   {usersLoadError && (
                     <p className="mt-2 text-xs text-rose-600">{usersLoadError}</p>
                   )}
@@ -837,61 +801,25 @@ export function DeliveryOrderDetailModal({
                     </div>
                   )}
 
-                  <form onSubmit={handleAssignSubmit} className="mt-3 space-y-2.5">
-                    {!isAdmin && (
-                      <div className="flex items-center gap-3 text-xs">
-                        <label className="inline-flex cursor-pointer items-center gap-1.5 text-slate-700">
-                          <input
-                            type="radio"
-                            name="assignMode"
-                            checked={!useManualUuid}
-                            onChange={() => setUseManualUuid(false)}
-                            className="text-blue-600 focus:ring-blue-500"
-                          />
-                          Chọn từ danh sách
-                        </label>
-                        <label className="inline-flex cursor-pointer items-center gap-1.5 text-slate-700">
-                          <input
-                            type="radio"
-                            name="assignMode"
-                            checked={useManualUuid}
-                            onChange={() => setUseManualUuid(true)}
-                            className="text-blue-600 focus:ring-blue-500"
-                          />
-                          Nhập UUID trực tiếp
-                        </label>
-                      </div>
-                    )}
-
+                  <form onSubmit={handleAssignSubmit} className="mt-3">
                     <div className="flex flex-col gap-2 sm:flex-row">
-                      {useManualUuid ? (
-                        <input
-                          type="text"
-                          value={manualAssigneeUuid}
-                          onChange={(event) => setManualAssigneeUuid(event.target.value)}
-                          disabled={isAssigning}
-                          placeholder="VD: 550e8400-e29b-41d4-a716-446655440000"
-                          className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-                        />
-                      ) : (
-                        <select
-                          value={selectedAssigneeId}
-                          onChange={(event) => setSelectedAssigneeId(event.target.value)}
-                          disabled={isAssigning || isLoadingUsers}
-                          className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 disabled:bg-slate-100"
-                        >
-                          <option value="">
-                            {isLoadingUsers
-                              ? 'Đang tải danh sách nhân viên...'
-                              : '-- Chọn nhân viên phụ trách --'}
+                      <select
+                        value={selectedAssigneeId}
+                        onChange={(event) => setSelectedAssigneeId(event.target.value)}
+                        disabled={isAssigning || isLoadingUsers}
+                        className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 disabled:bg-slate-100"
+                      >
+                        <option value="">
+                          {isLoadingUsers
+                            ? 'Đang tải danh sách nhân viên...'
+                            : '-- Chọn nhân viên phụ trách --'}
+                        </option>
+                        {assigneeOptions.map((member) => (
+                          <option key={member.id} value={member.id}>
+                            {member.fullName} ({ROLE_LABELS[member.role]}) — {member.email}
                           </option>
-                          {assigneeOptions.map((member) => (
-                            <option key={member.id} value={member.id}>
-                              {member.fullName} ({ROLE_LABELS[member.role]}) — {member.email}
-                            </option>
-                          ))}
-                        </select>
-                      )}
+                        ))}
+                      </select>
 
                       <button
                         type="submit"

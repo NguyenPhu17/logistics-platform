@@ -3,6 +3,7 @@ import type {
   CreateDeliveryOrderPayload,
   DeliveryOrderDetail,
   DeliveryOrderSummary,
+  DeliveryOrderUserSummary,
   DeliveryStatusHistoryItem,
   PaginatedResponse,
   QueryDeliveryOrdersParams,
@@ -77,6 +78,19 @@ export const deliveryOrdersApi = {
   async getHistory(id: string): Promise<DeliveryStatusHistoryItem[]> {
     const { data } = await httpClient.get<DeliveryStatusHistoryItem[]>(
       `/delivery-orders/${id}/history`,
+    );
+    return data;
+  },
+
+  async listAssignees(branchId?: string): Promise<DeliveryOrderUserSummary[]> {
+    const params: Record<string, string> = {};
+    if (branchId) {
+      params.branchId = branchId;
+    }
+
+    const { data } = await httpClient.get<DeliveryOrderUserSummary[]>(
+      '/delivery-orders/assignees',
+      { params },
     );
     return data;
   },
