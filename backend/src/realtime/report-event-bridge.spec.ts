@@ -110,5 +110,73 @@ describe('Report Redis Pub/Sub realtime bridge', () => {
       ).toBe(false);
       expect(realtimeService.emitReportStatusUpdated).not.toHaveBeenCalled();
     });
+
+    it('auto-subscribes on ready after initial connect failure and re-subscribes after close', async () => {
+      const redisClient = (
+        subscriber as unknown as {
+          subscriber: {
+            connect: () => Promise<void>;
+            subscribe: (...args: string[]) => Promise<unknown>;
+            emit: (event: string, ...args: unknown[]) => boolean;
+          };
+        }
+      ).subscriber;
+
+      const connectSpy = jest
+        .spyOn(redisClient, 'connect')
+        .mockRejectedValueOnce(new Error('Redis temporarily unavailable'));
+      const subscribeSpy = jest
+        .spyOn(redisClient, 'subscribe')
+        .mockResolvedValue(1);
+
+      await subscriber.onModuleInit();
+      expect(connectSpy).toHaveBeenCalledTimes(1);
+      expect(subscribeSpy).not.toHaveBeenCalled();
+
+      redisClient.emit('ready');
+      await new Promise((resolve) => setImmediate(resolve));
+
+      expect(subscribeSpy).toHaveBeenCalledTimes(1);
+      expect(subscribeSpy).toHaveBeenCalledWith(REALTIME_REDIS_REPORT_CHANNEL);
+
+      redisClient.emit('ready');
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(subscribeSpy).toHaveBeenCalledTimes(1);
+
+      redisClient.emit('close');
+      redisClient.emit('ready');
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(subscribeSpy).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not subscribe on ready after shutdown and handles subscribe errors without unhandled rejection', async () => {
+      const redisClient = (
+        subscriber as unknown as {
+          subscriber: {
+            subscribe: (...args: string[]) => Promise<unknown>;
+            emit: (event: string, ...args: unknown[]) => boolean;
+          };
+        }
+      ).subscriber;
+
+      const subscribeSpy = jest
+        .spyOn(redisClient, 'subscribe')
+        .mockRejectedValueOnce(new Error('subscribe failed'))
+        .mockResolvedValueOnce(1);
+
+      redisClient.emit('ready');
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(subscribeSpy).toHaveBeenCalledTimes(1);
+
+      redisClient.emit('ready');
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(subscribeSpy).toHaveBeenCalledTimes(2);
+
+      await subscriber.onModuleDestroy();
+      redisClient.emit('close');
+      redisClient.emit('ready');
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(subscribeSpy).toHaveBeenCalledTimes(2);
+    });
   });
 });

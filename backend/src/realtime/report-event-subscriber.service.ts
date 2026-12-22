@@ -16,6 +16,25 @@ export class ReportEventSubscriberService
 {
   private readonly logger = new Logger(ReportEventSubscriberService.name);
   private readonly subscriber: Redis;
+  private isShuttingDown = false;
+  private isSubscribed = false;
+  private subscribePromise: Promise<void> | null = null;
+
+  private readonly onReady = (): void => {
+    void this.ensureSubscribed();
+  };
+
+  private readonly onClose = (): void => {
+    this.isSubscribed = false;
+  };
+
+  private readonly onError = (error: Error): void => {
+    this.logger.warn(`Redis subscriber error: ${error.message}`);
+  };
+
+  private readonly onMessage = (channel: string, rawMessage: string): void => {
+    this.handleMessage(channel, rawMessage);
+  };
 
   constructor(
     configService: ConfigService,
@@ -38,34 +57,68 @@ export class ReportEventSubscriberService
       this.subscriber = new Redis({ host, port, ...commonOptions });
     }
 
-    this.subscriber.on('error', (error: Error) => {
-      this.logger.warn(`Redis subscriber error: ${error.message}`);
-    });
-
-    this.subscriber.on('message', (channel: string, rawMessage: string) => {
-      this.handleMessage(channel, rawMessage);
-    });
+    this.subscriber.on('error', this.onError);
+    this.subscriber.on('ready', this.onReady);
+    this.subscriber.on('close', this.onClose);
+    this.subscriber.on('message', this.onMessage);
   }
 
   async onModuleInit(): Promise<void> {
+    this.isShuttingDown = false;
     try {
       await this.subscriber.connect();
-      await this.subscriber.subscribe(REALTIME_REDIS_REPORT_CHANNEL);
-      this.logger.log(
-        `Subscribed to Redis channel "${REALTIME_REDIS_REPORT_CHANNEL}"`,
-      );
+      await this.ensureSubscribed();
     } catch (error) {
       const errMsg = error instanceof Error ? error.message : String(error);
       this.logger.warn(
-        `Failed to subscribe to "${REALTIME_REDIS_REPORT_CHANNEL}": ${errMsg}`,
+        `Failed to connect Redis subscriber for "${REALTIME_REDIS_REPORT_CHANNEL}": ${errMsg}`,
       );
     }
   }
 
+  async ensureSubscribed(): Promise<void> {
+    if (this.isShuttingDown || this.isSubscribed) {
+      return;
+    }
+
+    if (this.subscribePromise) {
+      return this.subscribePromise;
+    }
+
+    this.subscribePromise = (async () => {
+      try {
+        await this.subscriber.subscribe(REALTIME_REDIS_REPORT_CHANNEL);
+        if (!this.isShuttingDown) {
+          this.isSubscribed = true;
+          this.logger.log(
+            `Subscribed to Redis channel "${REALTIME_REDIS_REPORT_CHANNEL}"`,
+          );
+        }
+      } catch (error) {
+        this.isSubscribed = false;
+        const errMsg = error instanceof Error ? error.message : String(error);
+        this.logger.warn(
+          `Failed to subscribe to "${REALTIME_REDIS_REPORT_CHANNEL}": ${errMsg}`,
+        );
+      } finally {
+        this.subscribePromise = null;
+      }
+    })();
+
+    return this.subscribePromise;
+  }
+
   async onModuleDestroy(): Promise<void> {
+    this.isShuttingDown = true;
+    this.subscriber.off('ready', this.onReady);
+    this.subscriber.off('close', this.onClose);
+    this.subscriber.off('message', this.onMessage);
+
     try {
       if (this.subscriber.status === 'ready' || this.subscriber.status === 'connect') {
-        await this.subscriber.unsubscribe(REALTIME_REDIS_REPORT_CHANNEL);
+        if (this.isSubscribed) {
+          await this.subscriber.unsubscribe(REALTIME_REDIS_REPORT_CHANNEL);
+        }
         await this.subscriber.quit();
       } else {
         this.subscriber.disconnect();
@@ -73,6 +126,9 @@ export class ReportEventSubscriberService
       this.logger.log('Redis subscriber connection closed');
     } catch {
       this.subscriber.disconnect();
+    } finally {
+      this.isSubscribed = false;
+      this.subscriber.off('error', this.onError);
     }
   }
 
