@@ -9,8 +9,4 @@ export interface NavItem {
   icon: LucideIcon;
   end?: boolean;
   allowedRoles: UserRole[];
-  plannedTask: string;
-  description: string;
-  plannedFeatures: string[];
-  endpoints: string[];
 }
