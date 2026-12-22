@@ -6,6 +6,7 @@ import { BranchesModule } from './branches/branches.module';
 import { DeliveryOrdersModule } from './delivery-orders/delivery-orders.module';
 import { HealthModule } from './health/health.module';
 import { InventoryModule } from './inventory/inventory.module';
+import { MetricsModule } from './metrics';
 import { PrismaModule } from './prisma/prisma.module';
 import { ProductsModule } from './products/products.module';
 import { RabbitMqModule } from './rabbitmq/rabbitmq.module';
@@ -32,6 +33,7 @@ import { UsersModule } from './users/users.module';
     DeliveryOrdersModule,
     ReportsModule,
     HealthModule,
+    MetricsModule,
   ],
   providers: [
     {
